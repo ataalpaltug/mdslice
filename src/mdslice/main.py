@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Union
 
@@ -42,6 +43,28 @@ def from_text(text: str) -> MarkdownDocument:
     """
     lines = text.splitlines(keepends=True)
     return parse_lines(lines)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("Usage: mdslice <file.md> [--json]")
+        sys.exit(0 if args else 1)
+
+    file_path = Path(args[0])
+    as_json = "--json" in args
+
+    try:
+        doc = parse_markdown_file(file_path)
+    except FileNotFoundError:
+        print(f"Error: file not found: {file_path}", file=sys.stderr)
+        sys.exit(1)
+
+    if as_json:
+        print(doc.to_json())
+    else:
+        for sec in doc.sections:
+            print(sec)
 
 
 def check_path(file_path: Union[Path, str]) -> Path:
