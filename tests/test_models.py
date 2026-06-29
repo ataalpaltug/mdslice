@@ -208,3 +208,115 @@ class TestMarkdownDocument(unittest.TestCase):
             self.assertEqual(s1.type, s2.type)
             self.assertEqual(s1.content, s2.content)
             self.assertEqual(s1.depth, s2.depth)
+
+    def test_plain_markdown_preserves_code_fence_language(self):
+        # #9: lang is stored in the fence line in content, so round-trip is lossless
+        doc1 = from_text("```python\nprint('hi')\n```\n")
+        doc2 = from_text(doc1.plain_markdown())
+        self.assertEqual(doc1[0].meta, {"lang": "python"})
+        self.assertEqual(doc2[0].meta, {"lang": "python"})
+        self.assertEqual(doc1[0].content, doc2[0].content)
+
+    # --- list ordering (#8) ---
+
+    def test_unordered_list_meta(self):
+        doc = from_text("- alpha\n- beta\n- gamma\n")
+        lst = doc[SectionType.LIST][0]
+        self.assertIsNotNone(lst.meta)
+        self.assertEqual(lst.meta["ordered"], False)
+
+    def test_ordered_list_meta(self):
+        doc = from_text("1. first\n2. second\n3. third\n")
+        lst = doc[SectionType.LIST][0]
+        self.assertIsNotNone(lst.meta)
+        self.assertEqual(lst.meta["ordered"], True)
+
+    def test_mixed_list_types_produce_separate_sections(self):
+        doc = from_text("- unordered\n1. ordered\n")
+        lists = doc[SectionType.LIST]
+        self.assertEqual(len(lists), 2)
+        self.assertEqual(lists[0].meta["ordered"], False)
+        self.assertEqual(lists[1].meta["ordered"], True)
+
+    # --- frontmatter multi-value (#10) ---
+
+    def test_frontmatter_inline_list(self):
+        doc = from_text("---\ntags: [python, markdown, parsing]\n---\n\n# H\n")
+        fm = doc.frontmatter()
+        self.assertEqual(fm["tags"], ["python", "markdown", "parsing"])
+
+    def test_frontmatter_block_sequence(self):
+        doc = from_text("---\ntitle: Hello\ntags:\n- python\n- markdown\n---\n\n# H\n")
+        fm = doc.frontmatter()
+        self.assertEqual(fm["title"], "Hello")
+        self.assertEqual(fm["tags"], ["python", "markdown"])
+
+    # --- tasks (#11) ---
+
+    def test_tasks_checked_and_unchecked(self):
+        doc = from_text("- [x] Write tests\n- [ ] Ship feature\n- [ ] Update docs\n")
+        tasks = doc.tasks()
+        self.assertEqual(len(tasks), 3)
+        self.assertTrue(tasks[0]["checked"])
+        self.assertEqual(tasks[0]["text"], "Write tests")
+        self.assertFalse(tasks[1]["checked"])
+        self.assertFalse(tasks[2]["checked"])
+
+    def test_tasks_uppercase_x(self):
+        doc = from_text("- [X] Done task\n")
+        tasks = doc.tasks()
+        self.assertEqual(len(tasks), 1)
+        self.assertTrue(tasks[0]["checked"])
+
+    def test_tasks_empty_when_no_task_items(self):
+        doc = from_text("- plain item\n- another item\n")
+        self.assertEqual(doc.tasks(), [])
+
+    # --- links (#12) ---
+
+    def test_links_extraction(self):
+        doc = from_text("See [the docs](https://example.com/docs) for more.\n")
+        links = doc.links()
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0]["text"], "the docs")
+        self.assertEqual(links[0]["url"], "https://example.com/docs")
+
+    def test_links_multiple(self):
+        doc = from_text("[Home](/) and [About](/about) are linked here.\n")
+        links = doc.links()
+        self.assertEqual(len(links), 2)
+        self.assertEqual(links[0]["text"], "Home")
+        self.assertEqual(links[1]["text"], "About")
+
+    def test_links_excludes_images(self):
+        doc = from_text("![logo](logo.png) and [click here](page.html)\n")
+        links = doc.links()
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0]["text"], "click here")
+
+    def test_links_empty_when_none(self):
+        doc = from_text("# Just a header\n\nPlain paragraph.\n")
+        self.assertEqual(doc.links(), [])
+
+    # --- images (#13) ---
+
+    def test_images_standalone_section(self):
+        doc = from_text("![alt text](photo.jpg)\n")
+        images = doc.images()
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["alt"], "alt text")
+        self.assertEqual(images[0]["url"], "photo.jpg")
+
+    def test_images_inline_in_paragraph(self):
+        doc = from_text("Before ![inline](img.png) after.\n")
+        images = doc.images()
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["alt"], "inline")
+        self.assertEqual(images[0]["url"], "img.png")
+
+    def test_images_finds_all_across_sections(self):
+        doc = from_text("![standalone](a.png)\n\nSome text ![inline](b.png) here.\n")
+        images = doc.images()
+        urls = [img["url"] for img in images]
+        self.assertIn("a.png", urls)
+        self.assertIn("b.png", urls)

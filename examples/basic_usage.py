@@ -5,7 +5,7 @@ from pathlib import Path
 
 def main():
     readme_path = Path(__file__).parent.parent / "README.md"
-    md_doc = parse_markdown_file(Path(__file__).parent / "sample.md")
+    md_doc = parse_markdown_file(readme_path)
 
     for sec in md_doc.sections:
         print(sec)

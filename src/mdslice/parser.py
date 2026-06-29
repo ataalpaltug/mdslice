@@ -8,6 +8,7 @@ from .constants import (
     _FENCE_CLOSE_RE,
     _SETEXT_H1_RE,
     _SETEXT_H2_RE,
+    _ORDERED_LIST_RE,
     PATTERNS,
 )
 from .models import ParsedSection, SectionType, MarkdownDocument, ParseWarning, WarningType
@@ -73,6 +74,7 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
     fence_char: str = ""
     fence_len: int = 0
     code_lang: Optional[str] = None
+    current_list_ordered: Optional[bool] = None
 
     in_frontmatter = False
     frontmatter_buffer: List[str] = []
@@ -80,19 +82,22 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
     line_count = 0
 
     def flush_current():
-        nonlocal md, current_type, current_header_depth, code_lang
+        nonlocal md, current_type, current_header_depth, code_lang, current_list_ordered
         if current_type == SectionType.NONE:
             return
 
-        meta = (
-            {"lang": code_lang}
-            if current_type == SectionType.CODE and code_lang
-            else None
-        )
+        if current_type == SectionType.CODE:
+            meta: Optional[dict[str, Any]] = {"lang": code_lang} if code_lang else None
+        elif current_type == SectionType.LIST:
+            meta = {"ordered": current_list_ordered} if current_list_ordered is not None else None
+        else:
+            meta = None
+
         _flush(current_buffer, md, current_type, current_header_depth, meta=meta)
         current_type = SectionType.NONE
         current_header_depth = 0
         code_lang = None
+        current_list_ordered = None
 
     for raw_line in lines:
         line = raw_line.rstrip("\n")
@@ -175,8 +180,15 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
                     flush_current()
                     md.add_section(ParsedSection(sec_type, stripped))
                 else:
-                    if current_type not in (SectionType.NONE, sec_type):
+                    line_ordered = bool(_ORDERED_LIST_RE.match(stripped)) if sec_type == SectionType.LIST else None
+                    if current_type not in (SectionType.NONE, sec_type) or (
+                        sec_type == SectionType.LIST
+                        and current_type == SectionType.LIST
+                        and line_ordered != current_list_ordered
+                    ):
                         flush_current()
+                    if sec_type == SectionType.LIST and current_type != SectionType.LIST:
+                        current_list_ordered = line_ordered
                     current_type = sec_type
                     current_buffer.append(raw_line)
                 matched = True

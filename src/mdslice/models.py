@@ -8,6 +8,10 @@ from enum import IntEnum, auto
 from pathlib import Path
 from typing import Optional, Any, List, Callable, Iterator, Union
 
+_TASK_ITEM_RE = re.compile(r"^[-*+]\s+\[([ xX])\]\s+(.*)", re.MULTILINE)
+_LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(([^\)]+)\)")
+_IMAGE_INLINE_RE = re.compile(r"!\[([^\]]*)\]\(([^\)]*)\)")
+
 
 class SectionType(IntEnum):
     """
@@ -227,9 +231,61 @@ class MarkdownDocument:
             return None
 
         parsed: dict[str, Any] = {}
+        last_key: Optional[str] = None
+
         for line in self.sections[0].content.splitlines():
-            if ":" not in line:
+            stripped = line.strip()
+
+            # Block sequence item under the previous key (  - value)
+            if stripped.startswith("- ") and last_key is not None:
+                item = stripped[2:].strip()
+                if isinstance(parsed.get(last_key), list):
+                    parsed[last_key].append(item)
+                else:
+                    parsed[last_key] = [item]
                 continue
-            key, value = line.split(":", 1)
-            parsed[key.strip()] = value.strip()
+
+            if ":" not in stripped:
+                continue
+
+            key, value = stripped.split(":", 1)
+            key = key.strip()
+            value = value.strip()
+            last_key = key
+
+            # Inline list: key: [a, b, c]
+            if value.startswith("[") and value.endswith("]"):
+                items = [v.strip().strip("\"'") for v in value[1:-1].split(",")]
+                parsed[key] = [item for item in items if item]
+            elif value == "":
+                # Empty value — expect block sequence items on following lines
+                parsed[key] = []
+            else:
+                parsed[key] = value
+
         return parsed
+
+    def tasks(self) -> List[dict[str, Any]]:
+        result: List[dict[str, Any]] = []
+        for sec in self.sections:
+            if sec.type == SectionType.LIST:
+                for m in _TASK_ITEM_RE.finditer(sec.content):
+                    result.append({
+                        "checked": m.group(1).lower() == "x",
+                        "text": m.group(2).strip(),
+                    })
+        return result
+
+    def links(self) -> List[dict[str, str]]:
+        result: List[dict[str, str]] = []
+        for sec in self.sections:
+            for m in _LINK_RE.finditer(sec.content):
+                result.append({"text": m.group(1), "url": m.group(2)})
+        return result
+
+    def images(self) -> List[dict[str, str]]:
+        result: List[dict[str, str]] = []
+        for sec in self.sections:
+            for m in _IMAGE_INLINE_RE.finditer(sec.content):
+                result.append({"alt": m.group(1), "url": m.group(2)})
+        return result
