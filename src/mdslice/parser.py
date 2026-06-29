@@ -10,7 +10,8 @@ from .constants import (
     _SETEXT_H2_RE,
     PATTERNS,
 )
-from .models import ParsedSection, SectionType, MarkdownDocument
+from .models import ParsedSection, SectionType, MarkdownDocument, ParseWarning, WarningType
+
 
 
 def _flush(
@@ -73,6 +74,11 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
     fence_len: int = 0
     code_lang: Optional[str] = None
 
+    in_frontmatter = False
+    frontmatter_buffer: List[str] = []
+    frontmatter_start_line = 0
+    line_count = 0
+
     def flush_current():
         nonlocal md, current_type, current_header_depth, code_lang
         if current_type == SectionType.NONE:
@@ -91,6 +97,20 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
     for raw_line in lines:
         line = raw_line.rstrip("\n")
         stripped = line.strip()
+
+        # YAML Frontmatter
+        line_count += 1
+        if line_count == 1 and stripped.startswith("---"):
+            in_frontmatter = True
+            continue
+        if in_frontmatter:
+            if stripped == "---":
+                in_frontmatter = False
+                _flush(frontmatter_buffer, md, SectionType.INFO)
+                continue
+            else:
+                frontmatter_buffer.append(raw_line)
+                continue
 
         if in_code_block:
             current_buffer.append(raw_line)
@@ -168,6 +188,26 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
                 flush_current()
             current_type = SectionType.PARAGRAPH
             current_buffer.append(raw_line)
+
+    if in_frontmatter:
+        md.warnings.append(
+            ParseWarning(
+                type=WarningType.UNCLOSED_FRONTMATTER,
+                message="Missing end of Frontmatter",
+                line=frontmatter_start_line,
+            )
+        )
+        current_type = SectionType.PARAGRAPH
+        current_buffer.extend(frontmatter_buffer)
+
+    if in_code_block:
+        md.warnings.append(
+            ParseWarning(
+                type=WarningType.UNCLOSED_FENCE,
+                message="Missing end of Code Block",
+                line=None,
+            )
+        )
 
     flush_current()
     return md

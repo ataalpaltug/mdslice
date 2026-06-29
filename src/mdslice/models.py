@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
+import json
+
 from dataclasses import dataclass
 from enum import IntEnum, auto
 from pathlib import Path
-from typing import Optional, Any, List, Callable
+from typing import Optional, Any, List, Callable, Iterator, Union
 
 
 class SectionType(IntEnum):
@@ -23,8 +26,17 @@ class SectionType(IntEnum):
     IMAGE = auto()
     QUOTE = auto()
 
+class WarningType(IntEnum):
+    UNCLOSED_FRONTMATTER = auto()
+    UNCLOSED_FENCE = auto()
 
-# @dataclass(slots=True) todo: check memory with slots
+@dataclass
+class ParseWarning:
+    type: WarningType
+    message: str
+    line: Optional[int] = None
+
+
 @dataclass
 class ParsedSection:
     """
@@ -81,11 +93,12 @@ class MarkdownDocument:
         sections: Optional[List[ParsedSection]] = None,
         f_path: Optional[Path] = None,
     ) -> None:
-        self.path: Optional[Path] = f_path
+        self.path = f_path
         if sections is None:
             self.sections: List[ParsedSection] = []
         else:
             self.sections = sections
+        self.warnings = []
 
     def add_section(self, section: ParsedSection) -> None:
         if isinstance(section, ParsedSection):
@@ -106,7 +119,18 @@ class MarkdownDocument:
                 }
                 for s in self.sections
             ],
+            "warnings": [
+                {
+                    "type": warn.type.name,
+                    "message": warn.message,
+                    **({"line": warn.line} if warn.line is not None else {}),
+                }
+                for warn in self.warnings
+            ]
         }
+
+    def to_json(self, indent: int = 2):
+        return json.dumps(self.to_dict(), ensure_ascii=True, indent=indent)
 
     def headers(
         self, min_depth: Optional[int] = None, max_depth: Optional[int] = None
@@ -128,21 +152,84 @@ class MarkdownDocument:
         return self._path
 
     @path.setter
-    def path(self, f_path: Path) -> None:
+    def path(self, f_path: Optional[Path]) -> None:
         if isinstance(f_path, str):
             self._path = Path(f_path)
-        self._path = f_path
+        else:
+            self._path = f_path
 
-    def of_type(self): ...
+    def __len__(self) -> int:
+        return len(self.sections)
 
-    def __getitem__(self): ...
+    def __iter__(self) -> Iterator[ParsedSection]:
+        return iter(self.sections)
 
-    def __iter__(self): ...
+    def __getitem__(
+            self,
+            key: Union[int, slice, SectionType]
+    ) -> Union[ParsedSection, List[ParsedSection]]:
+        if isinstance(key, SectionType):
+            return self.of_type(key)
+        if isinstance(key, (int, slice)):
+            return self.sections[key]
+        raise TypeError(f"Invalid key type: {type(key)}")
 
-    def search(self): ...
+    def __repr__(self) -> str:
+        return f"MarkdownDocument({len(self.sections)} sections)"
 
-    """Should allow the user to search by regex"""
+    def of_type(self, sec_type: SectionType) -> List[ParsedSection]:
+        return [sec for sec in self.sections if sec.type == sec_type]
 
-    def plain_markdown(self): ...
+    def search(self, pattern: str, flags: int = 0) -> List[ParsedSection]:
+        compiled_pattern = re.compile(pattern, flags)
+        return [sec for sec in self.sections if compiled_pattern.search(sec.content)]
 
-    """Should reconstruct markdown from the self.sections"""
+    def get_header_section(self, title: str, flags: int = 0):
+        compiled_pattern = re.compile(title, flags)
+        start_idx = None
+        start_depth = 0
+
+        for idx, sec in enumerate(self.sections):
+            if sec.type == SectionType.HEADER and compiled_pattern.search(sec.content):
+                start_idx = idx
+                start_depth = sec.depth
+                break
+
+        if start_idx is None:
+            return MarkdownDocument()
+
+        result = [self.sections[start_idx]]
+        for section in self.sections[start_idx+1:]:
+            if section.type == SectionType.HEADER and section.depth <= start_depth:
+                break
+            result.append(section)
+
+        return MarkdownDocument(result, self.path)
+
+    def plain_markdown(self):
+        parts: List[str] = []
+        for section in self.sections:
+            if section.type == SectionType.HEADER:
+                parts.append(f"{'#' * section.depth} {section.content}")
+            elif section.type == SectionType.INFO:
+                parts.append(f"---\n{section.content}\n---")
+            else:
+                parts.append(section.content)
+        return "\n\n".join(parts) + "\n"
+
+    def map_sections(self, mapper: Callable[["ParsedSection"], "ParsedSection"]):
+        return MarkdownDocument(
+            sections=[mapper(section) for section in self.sections],
+            f_path=self.path
+        )
+    def frontmatter(self) -> Optional[dict[str, Any]]:
+        if not self.sections or self.sections[0].type != SectionType.INFO:
+            return None
+
+        parsed: dict[str, Any] = {}
+        for line in self.sections[0].content.splitlines():
+            if ":" not in line:
+                continue
+            key, value = line.split(":", 1)
+            parsed[key.strip()] = value.strip()
+        return parsed

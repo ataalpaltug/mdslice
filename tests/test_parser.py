@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from mdslice import parse_markdown_file, SectionType
+from mdslice import from_text, parse_markdown_file, SectionType, WarningType
 from tests.test_data import MD_SAMPLE
 
 
@@ -161,6 +161,32 @@ Paragraph
             self.assertEqual(headers[0].depth, 1)
             self.assertEqual(headers[1].content, "Title 2")
             self.assertEqual(headers[1].depth, 2)
+
+    def test_from_text(self):
+        doc = from_text("# Hello\n\nWorld\n")
+        self.assertEqual(len(doc.sections), 2)
+        self.assertEqual(doc.sections[0].type, SectionType.HEADER)
+        self.assertEqual(doc.sections[0].content, "Hello")
+        self.assertEqual(doc.sections[1].type, SectionType.PARAGRAPH)
+        self.assertIsNone(doc.path)
+
+    def test_yaml_frontmatter(self):
+        doc = from_text("---\ntitle: My Doc\nauthor: Test\n---\n\n# Header\n")
+        self.assertEqual(doc.sections[0].type, SectionType.INFO)
+        self.assertIn("title: My Doc", doc.sections[0].content)
+        self.assertIn("author: Test", doc.sections[0].content)
+        self.assertEqual(doc.sections[1].type, SectionType.HEADER)
+        self.assertEqual(len(doc.warnings), 0)
+
+    def test_unclosed_frontmatter_warning(self):
+        doc = from_text("---\ntitle: My Doc\n")
+        self.assertEqual(len(doc.warnings), 1)
+        self.assertEqual(doc.warnings[0].type, WarningType.UNCLOSED_FRONTMATTER)
+
+    def test_unclosed_fence_warning(self):
+        doc = from_text("```python\nsome code\n")
+        self.assertEqual(len(doc.warnings), 1)
+        self.assertEqual(doc.warnings[0].type, WarningType.UNCLOSED_FENCE)
 
 
 if __name__ == "__main__":
