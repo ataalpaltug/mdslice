@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum, auto
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Union
@@ -59,15 +59,21 @@ class ParsedSection:
         document, defaulting to 0 if not specified.
     :type depth: int
     :ivar meta: Additional metadata associated with the section,
-        such as attributes or properties. Default is None if no
-        metadata is provided.
-    :type meta: Optional[dict[str, Any]]
+        such as attributes or properties. Defaults to an empty dict
+        if no metadata is provided.
+    :type meta: dict[str, Any]
     """
 
     type: SectionType
     content: str
     depth: int = 0
-    meta: Optional[dict[str, Any]] = None
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Callers may still pass meta=None explicitly; normalise to a dict so
+        # `section.meta.get(...)` is always safe.
+        if self.meta is None:
+            self.meta = {}
 
     def is_header(self) -> bool:
         return self.type == SectionType.HEADER
@@ -118,7 +124,7 @@ class MarkdownDocument:
                     "type": s.type.name,
                     "content": s.content,
                     "header_depth": s.depth,
-                    **({"meta": s.meta} if s.meta is not None else {}),
+                    **({"meta": s.meta} if s.meta else {}),
                 }
                 for s in self.sections
             ],

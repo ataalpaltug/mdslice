@@ -59,6 +59,9 @@ def main() -> None:
     except FileNotFoundError:
         print(f"Error: file not found: {file_path}", file=sys.stderr)
         sys.exit(1)
+    except IsADirectoryError:
+        print(f"Error: not a file: {file_path}", file=sys.stderr)
+        sys.exit(1)
 
     if as_json:
         print(doc.to_json())
