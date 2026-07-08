@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from mdslice import ParsedSection, SectionType, WarningType, from_text
+from mdslice import ParsedSection, SectionType, from_text
 
 
 class TestModels(unittest.TestCase):
@@ -189,7 +189,28 @@ class TestMarkdownDocument(unittest.TestCase):
     def test_get_header_section_no_match(self):
         doc = from_text("# Header\n\nContent\n")
         result = doc.get_header_section("Nonexistent")
-        self.assertEqual(len(result), 0)
+        self.assertIsNone(result)
+
+    # --- filter (#14) ---
+
+    def test_filter_returns_all_matches(self):
+        doc = from_text("# H1\n## H2\n### H3\n")
+        result = doc.filter(lambda s: s.type == SectionType.HEADER)
+        self.assertEqual(len(result), 3)
+        self.assertTrue(all(s.type == SectionType.HEADER for s in result))
+
+    def test_filter_no_match_returns_empty_list(self):
+        doc = from_text("# H1\n\nPara\n")
+        self.assertEqual(doc.filter(lambda s: s.type == SectionType.CODE), [])
+
+    # --- map_sections preserves warnings (#16) ---
+
+    def test_map_sections_preserves_warnings(self):
+        doc = from_text("---\ntitle: Hello\n")  # unclosed frontmatter
+        self.assertEqual(len(doc.warnings), 1)
+        mapped = doc.map_sections(lambda s: s)
+        self.assertEqual(len(mapped.warnings), 1)
+        self.assertEqual(mapped.warnings[0].type, doc.warnings[0].type)
 
     # --- plain_markdown ---
 

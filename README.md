@@ -99,7 +99,15 @@ The main container for a parsed Markdown file.
 - `path`: Optional `Path` to the source file.
 - `headers(min_depth, max_depth)`: Returns a filtered list of header sections.
 - `find(predicate)`: Finds the first section matching the predicate.
+- `filter(predicate)`: Returns all sections matching the predicate.
+- `of_type(section_type)`: Returns all sections of a given `SectionType` (equivalent to `doc[section_type]`).
+- `search(pattern, flags)`: Returns all sections whose content matches a regex.
+- `get_header_section(title, flags)`: Returns a sub-document from the matched header to the next same-or-higher-level header, or `None` if no header matches.
+- `map_sections(mapper)`: Returns a new document with each section transformed (warnings are preserved).
+- `frontmatter()`: Parses the leading YAML frontmatter (`INFO`) section into a dict.
+- `plain_markdown()`: Reconstructs Markdown text from the parsed sections.
 - `to_dict()`: Converts the document to a serializable dictionary.
+- `to_json(indent)`: Serializes the document to a JSON string.
 
 ### `ParsedSection`
 Represents a single element in the Markdown document.

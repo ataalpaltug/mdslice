@@ -75,6 +75,7 @@ def check_path(file_path: Union[Path, str]) -> Path:
     :param file_path: The file path to check. It can be a string or a Path object.
     :type file_path: Union[Path, str]
     :raises FileNotFoundError: If the provided file path does not exist.
+    :raises IsADirectoryError: If the provided file path points to a directory.
     :return: The input file path converted to a Path object.
     :rtype: Path
     """
@@ -82,4 +83,6 @@ def check_path(file_path: Union[Path, str]) -> Path:
         file_path = Path(file_path)
     if not file_path.exists():
         raise FileNotFoundError(file_path)
+    if file_path.is_dir():
+        raise IsADirectoryError(file_path)
     return file_path

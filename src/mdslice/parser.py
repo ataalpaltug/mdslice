@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-from typing import List, Optional, Iterable, Any
+from typing import Any, Iterable, List, Optional
 
 from .constants import (
-    _HEADER_RE,
-    _FENCE_OPEN_RE,
     _FENCE_CLOSE_RE,
+    _FENCE_OPEN_RE,
+    _HEADER_RE,
+    _ORDERED_LIST_RE,
     _SETEXT_H1_RE,
     _SETEXT_H2_RE,
-    _ORDERED_LIST_RE,
     PATTERNS,
 )
-from .models import ParsedSection, SectionType, MarkdownDocument, ParseWarning, WarningType
-
+from .models import MarkdownDocument, ParsedSection, ParseWarning, SectionType, WarningType
 
 
 def _flush(

@@ -1,7 +1,8 @@
 from __future__ import annotations
-from .models import SectionType
+
 import re
 
+from .models import SectionType
 
 # Matches opening/closing fences of backticks or tildes
 

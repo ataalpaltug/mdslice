@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from mdslice import from_text, parse_markdown_file, SectionType, WarningType
+from mdslice import SectionType, WarningType, from_text, parse_markdown_file
 from tests.test_data import MD_SAMPLE
 
 
@@ -187,6 +187,19 @@ Paragraph
         doc = from_text("```python\nsome code\n")
         self.assertEqual(len(doc.warnings), 1)
         self.assertEqual(doc.warnings[0].type, WarningType.UNCLOSED_FENCE)
+
+    # --- check_path (#18) ---
+
+    def test_parse_missing_file_raises(self):
+        with TemporaryDirectory() as td:
+            missing = Path(td) / "does_not_exist.md"
+            with self.assertRaises(FileNotFoundError):
+                parse_markdown_file(missing)
+
+    def test_parse_directory_raises_is_a_directory(self):
+        with TemporaryDirectory() as td:
+            with self.assertRaises(IsADirectoryError):
+                parse_markdown_file(Path(td))
 
 
 if __name__ == "__main__":

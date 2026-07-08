@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import re
 import json
-
+import re
 from dataclasses import dataclass
 from enum import IntEnum, auto
 from pathlib import Path
-from typing import Optional, Any, List, Callable, Iterator, Union
+from typing import Any, Callable, Iterator, List, Optional, Union
 
 _TASK_ITEM_RE = re.compile(r"^[-*+]\s+\[([ xX])\]\s+(.*)", re.MULTILINE)
 _LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(([^\)]+)\)")
@@ -151,6 +150,11 @@ class MarkdownDocument:
     ) -> Optional[ParsedSection]:
         return next((s for s in self.sections if predicate(s)), None)
 
+    def filter(
+        self, predicate: Callable[[ParsedSection], bool]
+    ) -> List[ParsedSection]:
+        return [s for s in self.sections if predicate(s)]
+
     @property
     def path(self):
         return self._path
@@ -188,7 +192,7 @@ class MarkdownDocument:
         compiled_pattern = re.compile(pattern, flags)
         return [sec for sec in self.sections if compiled_pattern.search(sec.content)]
 
-    def get_header_section(self, title: str, flags: int = 0):
+    def get_header_section(self, title: str, flags: int = 0) -> Optional["MarkdownDocument"]:
         compiled_pattern = re.compile(title, flags)
         start_idx = None
         start_depth = 0
@@ -200,7 +204,7 @@ class MarkdownDocument:
                 break
 
         if start_idx is None:
-            return MarkdownDocument()
+            return None
 
         result = [self.sections[start_idx]]
         for section in self.sections[start_idx+1:]:
@@ -222,10 +226,12 @@ class MarkdownDocument:
         return "\n\n".join(parts) + "\n"
 
     def map_sections(self, mapper: Callable[["ParsedSection"], "ParsedSection"]):
-        return MarkdownDocument(
+        mapped = MarkdownDocument(
             sections=[mapper(section) for section in self.sections],
             f_path=self.path
         )
+        mapped.warnings = list(self.warnings)
+        return mapped
     def frontmatter(self) -> Optional[dict[str, Any]]:
         if not self.sections or self.sections[0].type != SectionType.INFO:
             return None
