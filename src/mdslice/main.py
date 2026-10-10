@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
-from typing import Union
+from typing import List, Optional, Union
 
 from .models import MarkdownDocument
 from .parser import parse_lines
@@ -45,25 +46,46 @@ def from_text(text: str) -> MarkdownDocument:
     return parse_lines(lines)
 
 
-def main() -> None:
-    args = sys.argv[1:]
-    if not args or args[0] in ("-h", "--help"):
-        print("Usage: mdslice <file.md> [--json]")
-        sys.exit(0 if args else 1)
+def _build_arg_parser() -> argparse.ArgumentParser:
+    from . import __version__
 
-    file_path = Path(args[0])
-    as_json = "--json" in args
+    parser = argparse.ArgumentParser(
+        prog="mdslice",
+        description="Slice, parse, and inspect Markdown documents.",
+    )
+    parser.add_argument(
+        "file",
+        help="Path to a Markdown file, or '-' to read from standard input.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit the parsed document as JSON instead of one section per line.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version="%(prog)s {}".format(__version__),
+    )
+    return parser
 
-    try:
-        doc = parse_markdown_file(file_path)
-    except FileNotFoundError:
-        print(f"Error: file not found: {file_path}", file=sys.stderr)
-        sys.exit(1)
-    except IsADirectoryError:
-        print(f"Error: not a file: {file_path}", file=sys.stderr)
-        sys.exit(1)
 
-    if as_json:
+def main(argv: Optional[List[str]] = None) -> None:
+    args = _build_arg_parser().parse_args(argv)
+
+    if args.file == "-":
+        doc = from_text(sys.stdin.read())
+    else:
+        try:
+            doc = parse_markdown_file(Path(args.file))
+        except FileNotFoundError:
+            print(f"Error: file not found: {args.file}", file=sys.stderr)
+            sys.exit(1)
+        except IsADirectoryError:
+            print(f"Error: not a file: {args.file}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.json:
         print(doc.to_json())
     else:
         for sec in doc.sections:

@@ -91,6 +91,24 @@ doc_dict = doc.to_dict()
 print(json.dumps(doc_dict, indent=2))
 ```
 
+## Command Line
+
+Installing `mdslice` also provides a console command:
+
+```bash
+# Print one section per line
+mdslice README.md
+
+# Emit the parsed document as JSON
+mdslice README.md --json
+
+# Read Markdown from standard input
+cat README.md | mdslice -
+
+mdslice --version
+mdslice --help
+```
+
 ## Models
 
 ### `MarkdownDocument`
