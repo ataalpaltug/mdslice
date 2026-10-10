@@ -91,6 +91,20 @@ doc_dict = doc.to_dict()
 print(json.dumps(doc_dict, indent=2))
 ```
 
+### Extracting Tasks, Links, and Images
+
+```python
+doc = from_text(
+    "- [x] Ship release\n"
+    "- [ ] Write blog post [see notes](https://example.com/notes)\n"
+    "![diagram](arch.png)\n"
+)
+
+doc.tasks()   # [{"checked": True, "text": "Ship release"}, {"checked": False, "text": "..."}]
+doc.links()   # [{"text": "see notes", "url": "https://example.com/notes"}]
+doc.images()  # [{"alt": "diagram", "url": "arch.png"}]
+```
+
 ## Command Line
 
 Installing `mdslice` also provides a console command:
@@ -122,7 +136,10 @@ The main container for a parsed Markdown file.
 - `search(pattern, flags, literal=False)`: Returns all sections whose content matches a regex. Pass `literal=True` to match `pattern` as plain text (useful when it contains regex metacharacters, e.g. `C++`).
 - `get_header_section(title, flags, literal=False)`: Returns a sub-document from the matched header to the next same-or-higher-level header, or `None` if no header matches. `literal=True` matches `title` as plain text.
 - `map_sections(mapper)`: Returns a new document with each section transformed (warnings are preserved).
-- `frontmatter()`: Parses the leading YAML frontmatter (`INFO`) section into a dict.
+- `frontmatter()`: Parses the leading YAML frontmatter (`INFO`) section into a dict. Supports `key: value` pairs, inline lists (`tags: [a, b]`), and block sequences (`- item` lines under a key). This is a minimal, zero-dependency parser: every scalar is returned as a `str` (no int/bool coercion) and nested mappings are not supported.
+- `tasks()`: Returns task-list items as `{"checked": bool, "text": str}` dicts (e.g. from `- [x] done` / `- [ ] todo`).
+- `links()`: Returns inline Markdown links as `{"text": str, "url": str}` dicts (images excluded).
+- `images()`: Returns inline images as `{"alt": str, "url": str}` dicts.
 - `plain_markdown()`: Reconstructs Markdown text from the parsed sections.
 - `to_dict()`: Converts the document to a serializable dictionary.
 - `to_json(indent)`: Serializes the document to a JSON string.

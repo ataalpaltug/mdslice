@@ -271,6 +271,21 @@ class MarkdownDocument:
         mapped.warnings = list(self.warnings)
         return mapped
     def frontmatter(self) -> Optional[dict[str, Any]]:
+        """
+        Parse the leading YAML frontmatter (``INFO``) section into a dict.
+
+        Returns ``None`` when the document has no frontmatter. Supports
+        ``key: value`` pairs, inline lists (``key: [a, b]``), and block
+        sequences (``- item`` lines under a key).
+
+        .. note::
+            This is a minimal, zero-dependency parser: every scalar value is
+            returned as a ``str``. There is no type coercion, so ``count: 3``
+            yields ``"3"`` (not ``3``) and ``enabled: true`` yields ``"true"``
+            (not ``True``). Nested mappings are not supported. Pass the values
+            through your own conversion, or use a full YAML library, if you need
+            typed output.
+        """
         if not self.sections or self.sections[0].type != SectionType.INFO:
             return None
 
