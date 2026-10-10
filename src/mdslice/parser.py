@@ -106,6 +106,7 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
         line_count += 1
         if line_count == 1 and stripped.startswith("---"):
             in_frontmatter = True
+            frontmatter_start_line = line_count
             continue
         if in_frontmatter:
             if stripped == "---":

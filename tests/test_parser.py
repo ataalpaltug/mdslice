@@ -182,6 +182,8 @@ Paragraph
         doc = from_text("---\ntitle: My Doc\n")
         self.assertEqual(len(doc.warnings), 1)
         self.assertEqual(doc.warnings[0].type, WarningType.UNCLOSED_FRONTMATTER)
+        # Frontmatter must open on line 1, so the warning reports line 1.
+        self.assertEqual(doc.warnings[0].line, 1)
 
     def test_unclosed_fence_warning(self):
         doc = from_text("```python\nsome code\n")
