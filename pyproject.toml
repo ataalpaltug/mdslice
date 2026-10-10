@@ -1,6 +1,6 @@
 [project]
 name = "mdslice"
-version = "0.3.0"
+version = "0.5.0"
 description = "Package to slicing, parsing, and manipulating Markdown Files"
 readme = "README.md"
 authors = [
