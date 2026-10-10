@@ -110,8 +110,11 @@ class MarkdownDocument:
         self.warnings = []
 
     def add_section(self, section: ParsedSection) -> None:
-        if isinstance(section, ParsedSection):
-            self.sections.append(section)
+        if not isinstance(section, ParsedSection):
+            raise TypeError(
+                f"Expected ParsedSection, got {type(section).__name__}"
+            )
+        self.sections.append(section)
 
     def add_path(self, f_path: Path) -> None:
         self.path = f_path

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from mdslice import ParsedSection, SectionType, from_text
+from mdslice import MarkdownDocument, ParsedSection, SectionType, from_text
 
 
 class TestModels(unittest.TestCase):
@@ -190,6 +190,14 @@ class TestMarkdownDocument(unittest.TestCase):
         doc = from_text("# Header\n\nContent\n")
         result = doc.get_header_section("Nonexistent")
         self.assertIsNone(result)
+
+    # --- add_section validation ---
+
+    def test_add_section_rejects_non_section(self):
+        doc = MarkdownDocument()
+        with self.assertRaises(TypeError):
+            doc.add_section("not a section")
+        self.assertEqual(len(doc), 0)
 
     # --- filter (#14) ---
 
