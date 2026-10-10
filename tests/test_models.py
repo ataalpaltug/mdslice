@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from mdslice import MarkdownDocument, ParsedSection, SectionType, from_text
+from mdslice import MarkdownDocument, ParsedSection, SectionType, from_text, parse_lines
 
 
 class TestModels(unittest.TestCase):
@@ -213,6 +213,14 @@ class TestMarkdownDocument(unittest.TestCase):
         with self.assertRaises(TypeError):
             doc.add_section("not a section")
         self.assertEqual(len(doc), 0)
+
+    def test_parse_lines_preserves_line_boundaries(self):
+        for ending in ("", "\n", "\r\n", "\r"):
+            with self.subTest(ending=ending):
+                lines = (line + ending for line in ["# Title", "first", "second"])
+                doc = parse_lines(lines)
+                self.assertEqual(doc[0].type, SectionType.HEADER)
+                self.assertEqual(doc[1].content, "first\nsecond")
 
     # --- filter (#14) ---
 

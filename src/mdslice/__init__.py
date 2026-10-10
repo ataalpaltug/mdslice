@@ -1,11 +1,13 @@
 from .main import check_path, from_text, main, parse_markdown_file
 from .models import MarkdownDocument, ParsedSection, ParseWarning, SectionType, WarningType
+from .parser import parse_lines
 
 __version__ = "0.3.0"
 
 __all__ = [
     "parse_markdown_file",
     "from_text",
+    "parse_lines",
     "check_path",
     "main",
     "MarkdownDocument",

@@ -41,7 +41,7 @@ def _flush(
     """
     if not buffer:
         return
-    content = "".join(buffer).rstrip("\n")
+    content = "\n".join(buffer).rstrip("\n")
     md.add_section(
         ParsedSection(type=sec_type, content=content, depth=header_depth, meta=meta)
     )
@@ -54,12 +54,12 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
 
     This function processes lines of text and constructs a `MarkdownDocument` object by
     interpreting various Markdown elements such as headers, code blocks, lists, tables,
-    and paragraphs. It handles both fenced and indented code blocks, Setext-style headers,
+    and paragraphs. It handles fenced code blocks, Setext-style headers,
     and other Markdown-specific features. The function ensures each recognized Markdown
     section is appropriately parsed and added to the hierarchical structure of the output.
 
     :param lines: An iterable of strings representing lines of a Markdown document.
-        Each string should represent a single line, and newlines should already be stripped.
+        Each string represents one line, with or without its line ending.
     :return: A `MarkdownDocument` instance containing the structured representation of
         the parsed Markdown input.
     :rtype: MarkdownDocument
@@ -99,7 +99,7 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
         current_list_ordered = None
 
     for raw_line in lines:
-        line = raw_line.rstrip("\n")
+        line = raw_line.rstrip("\r\n")
         stripped = line.strip()
 
         # YAML Frontmatter
@@ -114,11 +114,11 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
                 _flush(frontmatter_buffer, md, SectionType.INFO)
                 continue
             else:
-                frontmatter_buffer.append(raw_line)
+                frontmatter_buffer.append(line)
                 continue
 
         if in_code_block:
-            current_buffer.append(raw_line)
+            current_buffer.append(line)
             m_close = _FENCE_CLOSE_RE.match(stripped)
             if (
                 m_close
@@ -147,7 +147,7 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
             current_type = SectionType.CODE
             fence_char = fence[0]
             fence_len = len(fence)
-            current_buffer.append(raw_line)
+            current_buffer.append(line)
             continue
 
         # Header
@@ -165,7 +165,7 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
         m2 = _SETEXT_H2_RE.match(stripped)
         if (m1 or m2) and current_type == SectionType.PARAGRAPH:
             # Re-interpret previous paragraph as header
-            content = "".join(current_buffer).strip()
+            content = "\n".join(current_buffer).strip()
             current_buffer.clear()
             current_type = SectionType.NONE
             depth = 1 if m1 else 2
@@ -190,7 +190,7 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
                     if sec_type == SectionType.LIST and current_type != SectionType.LIST:
                         current_list_ordered = line_ordered
                     current_type = sec_type
-                    current_buffer.append(raw_line)
+                    current_buffer.append(line)
                 matched = True
                 break
 
@@ -199,7 +199,7 @@ def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
             if current_type not in (SectionType.NONE, SectionType.PARAGRAPH):
                 flush_current()
             current_type = SectionType.PARAGRAPH
-            current_buffer.append(raw_line)
+            current_buffer.append(line)
 
     if in_frontmatter:
         md.warnings.append(

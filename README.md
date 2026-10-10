@@ -105,6 +105,16 @@ doc.links()   # [{"text": "see notes", "url": "https://example.com/notes"}]
 doc.images()  # [{"alt": "diagram", "url": "arch.png"}]
 ```
 
+### Parsing a Stream of Lines
+
+```python
+from mdslice import parse_lines
+
+# Each item is one line. File handles and text.splitlines() are both supported.
+with open("README.md", encoding="utf-8") as fh:
+    doc = parse_lines(fh)
+```
+
 ## Command Line
 
 Installing `mdslice` also provides a console command:
