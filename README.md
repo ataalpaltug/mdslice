@@ -119,8 +119,8 @@ The main container for a parsed Markdown file.
 - `find(predicate)`: Finds the first section matching the predicate.
 - `filter(predicate)`: Returns all sections matching the predicate.
 - `of_type(section_type)`: Returns all sections of a given `SectionType` (equivalent to `doc[section_type]`).
-- `search(pattern, flags)`: Returns all sections whose content matches a regex.
-- `get_header_section(title, flags)`: Returns a sub-document from the matched header to the next same-or-higher-level header, or `None` if no header matches.
+- `search(pattern, flags, literal=False)`: Returns all sections whose content matches a regex. Pass `literal=True` to match `pattern` as plain text (useful when it contains regex metacharacters, e.g. `C++`).
+- `get_header_section(title, flags, literal=False)`: Returns a sub-document from the matched header to the next same-or-higher-level header, or `None` if no header matches. `literal=True` matches `title` as plain text.
 - `map_sections(mapper)`: Returns a new document with each section transformed (warnings are preserved).
 - `frontmatter()`: Parses the leading YAML frontmatter (`INFO`) section into a dict.
 - `plain_markdown()`: Reconstructs Markdown text from the parsed sections.

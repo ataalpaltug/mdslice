@@ -197,11 +197,40 @@ class MarkdownDocument:
     def of_type(self, sec_type: SectionType) -> List[ParsedSection]:
         return [sec for sec in self.sections if sec.type == sec_type]
 
-    def search(self, pattern: str, flags: int = 0) -> List[ParsedSection]:
+    def search(
+        self, pattern: str, flags: int = 0, literal: bool = False
+    ) -> List[ParsedSection]:
+        """
+        Return all sections whose content matches ``pattern``.
+
+        :param pattern: A regular expression, or a literal string when
+            ``literal=True``.
+        :param flags: Optional ``re`` flags passed to :func:`re.compile`.
+        :param literal: When True, ``pattern`` is matched as literal text
+            (via :func:`re.escape`) rather than as a regex — use this for
+            input that may contain regex metacharacters (e.g. ``C++``).
+        """
+        if literal:
+            pattern = re.escape(pattern)
         compiled_pattern = re.compile(pattern, flags)
         return [sec for sec in self.sections if compiled_pattern.search(sec.content)]
 
-    def get_header_section(self, title: str, flags: int = 0) -> Optional["MarkdownDocument"]:
+    def get_header_section(
+        self, title: str, flags: int = 0, literal: bool = False
+    ) -> Optional["MarkdownDocument"]:
+        """
+        Return a sub-document spanning the first header matching ``title``
+        through to the next same-or-higher-level header.
+
+        :param title: A regular expression, or a literal string when
+            ``literal=True``.
+        :param flags: Optional ``re`` flags passed to :func:`re.compile`.
+        :param literal: When True, ``title`` is matched as literal text
+            (via :func:`re.escape`) rather than as a regex — use this for
+            titles that may contain regex metacharacters (e.g. ``C++``).
+        """
+        if literal:
+            title = re.escape(title)
         compiled_pattern = re.compile(title, flags)
         start_idx = None
         start_depth = 0

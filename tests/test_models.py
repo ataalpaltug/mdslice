@@ -108,6 +108,12 @@ class TestMarkdownDocument(unittest.TestCase):
         doc = from_text("# Title\n\nContent\n")
         self.assertEqual(doc.search(r"nonexistent"), [])
 
+    def test_search_literal_escapes_metacharacters(self):
+        doc = from_text("# Using C++\n\nAlso Java\n")
+        results = doc.search("C++", literal=True)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].content, "Using C++")
+
     def test_headers_unfiltered(self):
         doc = from_text("# H1\n## H2\n### H3\n")
         self.assertEqual(len(doc.headers()), 3)
@@ -190,6 +196,15 @@ class TestMarkdownDocument(unittest.TestCase):
         doc = from_text("# Header\n\nContent\n")
         result = doc.get_header_section("Nonexistent")
         self.assertIsNone(result)
+
+    def test_get_header_section_literal_title(self):
+        doc = from_text("# Using C++\n\nPara\n\n# Other\n\nOther para\n")
+        sub = doc.get_header_section("C++", literal=True)
+        self.assertIsNotNone(sub)
+        self.assertEqual(sub[0].content, "Using C++")
+        contents = [s.content for s in sub.sections]
+        self.assertIn("Para", contents)
+        self.assertNotIn("Other", contents)
 
     # --- add_section validation ---
 
