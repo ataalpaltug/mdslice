@@ -14,11 +14,14 @@ from .models import (
 )
 from .parser import parse_lines
 
+from_lines = parse_lines
+
 __version__ = "0.5.0"
 
 __all__ = [
     "parse_markdown_file",
     "from_text",
+    "from_lines",
     "parse_lines",
     "check_path",
     "main",

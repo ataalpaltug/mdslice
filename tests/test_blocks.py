@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from mdslice import ParsedSection, SectionType, from_text, parse_lines, parse_markdown_file
+from mdslice import ParsedSection, SectionType, from_lines, from_text, parse_lines, parse_markdown_file
 
 
 @pytest.mark.parametrize(
@@ -30,6 +30,9 @@ def test_source_ranges_across_entry_points(tmp_path):
     for doc in [from_text(text), parse_lines(iter(text.splitlines())), parse_markdown_file(path)]:
         sections = json.loads(doc.to_json())["sections"]
         assert [(s["start_line"], s["end_line"]) for s in sections] == [(1, 3), (5, 5), (7, 7), (9, 10), (12, 14)]
+    from mdslice.parser import parse_lines as legacy_parse_lines
+
+    assert legacy_parse_lines is parse_lines is from_lines
     assert ParsedSection(SectionType.PARAGRAPH, "manual").start_line is None
 
 

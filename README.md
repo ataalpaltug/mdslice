@@ -2,6 +2,8 @@
 
 `mdslice` is a lightweight Python package for slicing, parsing, and manipulating Markdown files. It parses Markdown content into a structured object model, allowing you to easily access headers, paragraphs, code blocks, and other elements.
 
+The parser uses only the Python standard library and supports Python 3.8 and later.
+
 ## Features
 
 - **Structured Parsing**: Converts Markdown into a `MarkdownDocument` composed of `ParsedSection` objects.
@@ -105,7 +107,7 @@ doc.links()   # [{"text": "see notes", "url": "https://example.com/notes"}]
 doc.images()  # [{"alt": "diagram", "url": "arch.png"}]
 ```
 
-### Parsing a Stream of Lines
+### Parsing an Iterable of Lines
 
 ```python
 from mdslice import parse_lines
@@ -114,6 +116,43 @@ from mdslice import parse_lines
 with open("README.md", encoding="utf-8") as fh:
     doc = parse_lines(fh)
 ```
+
+The package exports `from_text(text)`, `parse_lines(lines)`, and its alias `from_lines(lines)`. The original `from mdslice.parser import parse_lines` import remains supported. Line iterators are consumed once. The parser buffers the numbered lines of each document.
+
+### Exporting requirements
+
+```python
+from mdslice import ListSection, QuoteSection, TableSection, from_text
+
+doc = from_text(
+    "# Inputs\n\n"
+    "Signal | Direction\n:--|--:\nReset | Input\n\n"
+    "- Verify reset\n  1. Check the pin\n\n"
+    "> [!WARNING]\n> Disconnect power first."
+)
+for block in doc:
+    print(block.start_line, block.end_line)  # 1-based, inclusive
+    if isinstance(block, TableSection):
+        print(block.headers, block.rows, block.align)
+    elif isinstance(block, ListSection):
+        for item in block.items:
+            print(item.level, item.ordered, item.text)
+    elif isinstance(block, QuoteSection):
+        print(block.kind, [child.content for child in block.children])
+
+root = doc.heading_tree()[0]
+print(root.anchor, root.sections, root.children)
+```
+
+Source ranges include syntax lines such as fences, frontmatter delimiters and Setext underlines. Manually constructed sections can omit positions. Table cells contain Markdown text with escaped pipes decoded. Alignment is `left`, `center`, `right`, or `None` per column. List items appear in source order with zero-based nesting levels. Each quote retains its original Markdown and provides parsed children with absolute source positions.
+
+The parser preserves HTML blocks and comments by default. Pass `drop_comments=True` or `drop_details=True` to any parsing entry point to omit comment blocks or complete details blocks. Code examples containing these strings are preserved.
+
+### Navigating headings and inline content
+
+`heading_tree()` returns top-level heading nodes. Each node has its heading, anchor, directly owned sections, and child headings. Content preceding the first heading remains accessible through `doc.sections`. Anchors use lowercase heading text, retain Unicode letters, replace spaces with hyphens and disambiguate duplicate anchors with numeric suffixes.
+
+`section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. Kinds include `text`, `link`, `image`, `code`, `emphasis`, `strong`, `anchor`, and `html`. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use a single-line definition elsewhere in the document. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
 
 ## Command Line
 
@@ -128,6 +167,8 @@ mdslice README.md --json
 
 # Read Markdown from standard input
 cat README.md | mdslice -
+
+mdslice README.md --json --drop-comments --drop-details
 
 mdslice --version
 mdslice --help
@@ -170,6 +211,9 @@ An enum representing the type of section:
 - `TABLE`
 - `IMAGE`
 - `QUOTE`
+- `THEMATIC_BREAK`
+- `HTML`
+- `COMMENT`
 - `INFO`
 - `NONE`
 
