@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum, auto
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Union
 
+from .inline import Inline, html_nodes, parse_inline, visible_text
+
 _TASK_ITEM_RE = re.compile(r"^[-*+]\s+\[([ xX])\]\s+(.*)", re.MULTILINE)
-_LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(([^\)]+)\)")
-_IMAGE_INLINE_RE = re.compile(r"!\[([^\]]*)\]\(([^\)]*)\)")
 
 
 class SectionType(IntEnum):
@@ -75,6 +76,18 @@ class ParsedSection:
     start_line: Optional[int] = None
     end_line: Optional[int] = None
 
+    _references: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    @property
+    def inlines(self) -> List[Inline]:
+        if self.type == SectionType.HTML:
+            return html_nodes(self.content)
+        if self.type in (SectionType.CODE, SectionType.COMMENT, SectionType.INFO, SectionType.THEMATIC_BREAK):
+            return []
+        if self.meta.get("reference_definition"):
+            return []
+        return parse_inline(self.content, self._references)
+
     def __post_init__(self) -> None:
         # Callers may still pass meta=None explicitly; normalise to a dict so
         # `section.meta.get(...)` is always safe.
@@ -89,7 +102,9 @@ class ParsedSection:
 
 
     def to_dict(self) -> dict[str, Any]:
+        inlines = self.inlines
         return {
+            **({"inlines": [asdict(node) for node in inlines]} if inlines else {}),
             "type": self.type.name,
             "content": self.content,
             "header_depth": self.depth,
@@ -105,6 +120,13 @@ class TableSection(ParsedSection):
     rows: List[List[str]] = field(default_factory=list)
     align: List[Optional[str]] = field(default_factory=list)
 
+    @property
+    def inlines(self) -> List[Inline]:
+        return [
+            node for row in [self.headers, *self.rows]
+            for cell in row for node in parse_inline(cell, self._references)
+        ]
+
     def to_dict(self) -> dict[str, Any]:
         return dict(super().to_dict(), headers=self.headers, rows=self.rows, align=self.align)
 
@@ -113,6 +135,10 @@ class TableSection(ParsedSection):
 class QuoteSection(ParsedSection):
     children: List[ParsedSection] = field(default_factory=list)
     kind: Optional[str] = None
+
+    @property
+    def inlines(self) -> List[Inline]:
+        return [node for child in self.children for node in child.inlines]
 
     def to_dict(self) -> dict[str, Any]:
         return dict(super().to_dict(), kind=self.kind, children=[child.to_dict() for child in self.children])
@@ -123,14 +149,25 @@ class ListItem:
     text: str
     level: int
     ordered: bool
+    _blocks: List[ParsedSection] = field(default_factory=list, repr=False, compare=False)
 
 
 @dataclass
 class ListSection(ParsedSection):
     items: List[ListItem] = field(default_factory=list)
 
+    @property
+    def inlines(self) -> List[Inline]:
+        nodes = []
+        for item in self.items:
+            if item._blocks:
+                nodes.extend(node for block in item._blocks for node in block.inlines)
+            else:
+                nodes.extend(parse_inline(item.text, self._references))
+        return nodes
+
     def to_dict(self) -> dict[str, Any]:
-        return dict(super().to_dict(), items=[asdict(item) for item in self.items])
+        return dict(super().to_dict(), items=[dict(text=i.text, ordered=i.ordered, level=i.level) for i in self.items])
 
 
 class MarkdownDocument:
@@ -379,15 +416,45 @@ class MarkdownDocument:
         return result
 
     def links(self) -> List[dict[str, str]]:
-        result: List[dict[str, str]] = []
-        for sec in self.sections:
-            for m in _LINK_RE.finditer(sec.content):
-                result.append({"text": m.group(1), "url": m.group(2)})
-        return result
+        return [{"text": node.text, "url": node.url or ""} for node in self._inline_nodes("link")]
 
     def images(self) -> List[dict[str, str]]:
-        result: List[dict[str, str]] = []
-        for sec in self.sections:
-            for m in _IMAGE_INLINE_RE.finditer(sec.content):
-                result.append({"alt": m.group(1), "url": m.group(2)})
-        return result
+        return [{"alt": node.text, "url": node.url or ""} for node in self._inline_nodes("image")]
+
+    def _inline_nodes(self, kind: str) -> Iterator[Inline]:
+        for section in self.sections:
+            for inline in section.inlines:
+                yield from (child for child in inline.walk() if child.kind == kind)
+
+    def heading_tree(self) -> List[HeadingNode]:
+        roots: List[HeadingNode] = []
+        stack: List[HeadingNode] = []
+        used: set[str] = set()
+        counts: dict[str, int] = {}
+        for section in self.sections:
+            if not section.is_header():
+                if stack:
+                    stack[-1].sections.append(section)
+                continue
+            title = visible_text(section.inlines).lower()
+            base = "".join(char for char in title if char in " -_" or unicodedata.category(char)[0] in "LMN")
+            base = base.replace(" ", "-")
+            anchor = base
+            while anchor in used:
+                counts[base] = counts.get(base, 0) + 1
+                anchor = f"{base}-{counts[base]}"
+            used.add(anchor)
+            node = HeadingNode(section, anchor)
+            while stack and stack[-1].heading.depth >= section.depth:
+                stack.pop()
+            (stack[-1].children if stack else roots).append(node)
+            stack.append(node)
+        return roots
+
+
+@dataclass
+class HeadingNode:
+    heading: ParsedSection
+    anchor: str
+    sections: List[ParsedSection] = field(default_factory=list)
+    children: List[HeadingNode] = field(default_factory=list)

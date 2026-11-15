@@ -1,0 +1,238 @@
+"""Inline Markdown nodes and extraction using the Python standard library."""
+
+from __future__ import annotations
+
+import re
+import string
+import unicodedata
+from dataclasses import dataclass, field
+from html import unescape
+from html.parser import HTMLParser
+from typing import Iterator, List, Mapping, Optional, Tuple, Union
+
+
+@dataclass
+class Inline:
+    kind: str
+    text: str = ""
+    url: Optional[str] = None
+    children: List[Inline] = field(default_factory=list)
+
+    def walk(self) -> Iterator[Inline]:
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+
+class _HTMLNodes(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.nodes: List[Inline] = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "img" and attributes.get("src"):
+            self.nodes.append(Inline("image", attributes.get("alt") or "", attributes["src"]))
+        if tag == "a":
+            identifier = attributes.get("id") or attributes.get("name")
+            if identifier:
+                self.nodes.append(Inline("anchor", identifier))
+
+
+def html_nodes(source: str) -> List[Inline]:
+    parser = _HTMLNodes()
+    try:
+        parser.feed(source)
+        parser.close()
+    except AssertionError:
+        # HTMLParser rejects unknown marked declarations in otherwise ordinary text.
+        pass
+    return parser.nodes
+
+
+_DEFINITION = re.compile(
+    r"""^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$"""
+)
+_TAG = re.compile(r"""</?[A-Za-z][\w:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
+_AUTOLINK = re.compile(r"<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*)>")
+_DESTINATION = re.compile(r"""^\s*(?:<([^>\n]*)>|(\S*?))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$""")
+_ESCAPED = re.compile(r"\\([" + re.escape(string.punctuation) + r"])")
+_CODE_RUN = re.compile(r"`+")
+_SPECIAL = re.compile(r"[\\`!\[<*_]")
+
+
+def _label(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
+def reference_definition(text: str) -> Optional[Tuple[str, str]]:
+    match = _DEFINITION.fullmatch(text)
+    if match:
+        return _label(match[1]), unescape(_ESCAPED.sub(r"\1", match[2] or match[3] or ""))
+    return None
+
+
+def _balanced(text: str, start: int, opening: str, closing: str) -> int:
+    depth = 1
+    i = start + 1
+    while i < len(text):
+        char = text[i]
+        if char == "\\":
+            i += 2
+            continue
+        if char == opening:
+            depth += 1
+        elif char == closing:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _target(text: str, pos: int, label: str, refs: Mapping[str, str]) -> Optional[Tuple[str, int]]:
+    if text.startswith("(", pos):
+        end = _balanced(text, pos, "(", ")")
+        match = _DESTINATION.fullmatch(text[pos + 1 : end]) if end >= 0 else None
+        if match:
+            return unescape(_ESCAPED.sub(r"\1", match[1] or match[2] or "")), end + 1
+        return None
+    if text.startswith("[", pos):
+        end = _balanced(text, pos, "[", "]")
+        if end < 0:
+            return None
+        label = text[pos + 1 : end] or label
+        pos = end + 1
+    url = refs.get(_label(label))
+    return (url, pos) if url is not None else None
+
+
+def visible_text(nodes: List[Inline]) -> str:
+    return "".join(node.text for node in nodes if node.kind not in ("anchor", "html"))
+
+
+@dataclass
+class _Delimiter:
+    marker: str
+    size: int
+    open: bool
+    close: bool
+
+
+def _delimiter(text: str, start: int, end: int) -> _Delimiter:
+    before = text[start - 1] if start else " "
+    after = text[end] if end < len(text) else " "
+    before_punct = before in string.punctuation or unicodedata.category(before).startswith("P")
+    after_punct = after in string.punctuation or unicodedata.category(after).startswith("P")
+    left = not after.isspace() and (not after_punct or before.isspace() or before_punct)
+    right = not before.isspace() and (not before_punct or after.isspace() or after_punct)
+    underscore = text[start] == "_"
+    return _Delimiter(
+        text[start],
+        end - start,
+        left and (not underscore or not right or before_punct),
+        right and (not underscore or not left or after_punct),
+    )
+
+
+def _literal(token: Union[Inline, _Delimiter]) -> Inline:
+    return token if isinstance(token, Inline) else Inline("text", token.marker * token.size)
+
+
+def _emphasis(tokens: List[Union[Inline, _Delimiter]]) -> List[Inline]:
+    result: List[Union[Inline, _Delimiter]] = []
+    for token in tokens:
+        if isinstance(token, _Delimiter) and token.close:
+            while token.size:
+                for pos in range(len(result) - 1, -1, -1):
+                    opener = result[pos]
+                    if not isinstance(opener, _Delimiter) or not opener.open or opener.marker != token.marker:
+                        continue
+                    if (opener.close or token.open) and (opener.size + token.size) % 3 == 0 and opener.size % 3:
+                        continue
+                    break
+                else:
+                    break
+                count = min(2, opener.size, token.size)
+                children = [_literal(child) for child in result[pos + 1 :]]
+                opener.size -= count
+                token.size -= count
+                del result[pos + int(bool(opener.size)) :]
+                result.append(Inline("strong" if count == 2 else "emphasis", visible_text(children), children=children))
+        if isinstance(token, Inline) or token.size:
+            result.append(token)
+    return [_literal(token) for token in result]
+
+
+def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inline]:
+    if depth > 48:
+        return [Inline("text", text)]
+    nodes: List[Union[Inline, _Delimiter]] = []
+    plain: List[str] = []
+
+    def flush() -> None:
+        if plain:
+            nodes.append(Inline("text", unescape("".join(plain))))
+            plain.clear()
+
+    i = 0
+    while i < len(text):
+        special = _SPECIAL.search(text, i)
+        if not special:
+            plain.append(text[i:])
+            break
+        if special.start() > i:
+            plain.append(text[i : special.start()])
+        i = special.start()
+        char = text[i]
+        end = i + 1
+        node = None
+        if char == "\\" and end < len(text) and text[end] in string.punctuation:
+            plain.append(text[end])
+            i += 2
+            continue
+        if char == "`":
+            run = _CODE_RUN.match(text, i)
+            assert run
+            end = run.end()
+            close = next((m for m in _CODE_RUN.finditer(text, end) if len(m[0]) == len(run[0])), None)
+            if close:
+                content = text[end : close.start()].replace("\n", " ")
+                if content.startswith(" ") and content.endswith(" ") and content.strip(" "):
+                    content = content[1:-1]
+                node = Inline("code", content)
+                end = close.end()
+        elif char == "[" or text.startswith("![", i):
+            begin = i if char == "[" else i + 1
+            close = _balanced(text, begin, "[", "]")
+            if close >= 0:
+                label = text[begin + 1 : close]
+                target = _target(text, close + 1, label, refs)
+                if target:
+                    url, end = target
+                    children = parse_inline(label, refs, depth + 1)
+                    node = Inline("link" if char == "[" else "image", visible_text(children), url, children)
+        elif char == "<":
+            auto = _AUTOLINK.match(text, i)
+            tag = _TAG.match(text, i)
+            if auto:
+                node, end = Inline("link", auto[1], auto[1]), auto.end()
+            elif text.startswith("<!--", i) and "-->" in text[i + 4 :]:
+                end = text.index("-->", i + 4) + 3
+                node = Inline("html", text[i:end])
+            elif tag:
+                end = tag.end()
+                found = html_nodes(tag[0])
+                node = found[0] if found else Inline("html", tag[0])
+        elif char in "*_":
+            while end < len(text) and text[end] == char:
+                end += 1
+            node = _delimiter(text, i, end)
+        if node is None:
+            plain.append(text[i:end])
+        else:
+            flush()
+            nodes.append(node)
+        i = end
+    flush()
+    return _emphasis(nodes)

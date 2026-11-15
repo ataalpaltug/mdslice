@@ -1,0 +1,47 @@
+from mdslice import from_text
+
+
+def test_inline_nodes_keep_code_and_escaped_markup_literal():
+    doc = from_text(r"Before *one* **two** `[fake](x)` \[escaped](y) [**real**](a_(b)) ![alt](img)")
+    nodes = doc.sections[0].inlines
+    assert [(n.kind, n.text) for n in nodes if n.kind != "text"] == [
+        ("emphasis", "one"),
+        ("strong", "two"),
+        ("code", "[fake](x)"),
+        ("link", "real"),
+        ("image", "alt"),
+    ]
+    assert doc.links() == [{"text": "real", "url": "a_(b)"}]
+    assert doc.images() == [{"alt": "alt", "url": "img"}]
+    assert doc.to_dict()["sections"][0]["inlines"][-1]["kind"] == "image"
+
+
+def test_forward_reference_and_html_anchor_and_image():
+    doc = from_text('[see][id] <a id="jump"></a> <img alt="diagram" src="a.png">\n\n[id]: /docs')
+    assert doc.links() == [{"text": "see", "url": "/docs"}]
+    assert doc.images() == [{"alt": "diagram", "url": "a.png"}]
+    assert [n.text for n in doc.sections[0].inlines if n.kind == "anchor"] == ["jump"]
+
+
+def test_code_blocks_and_comments_are_excluded_in_nested_containers():
+    doc = from_text("> ~~~\n> [fake](x)\n> ~~~\n\n- [yes](good)\n\n  ~~~\n  ![fake](x)\n  ~~~\n\n<!-- [no](url) -->")
+    assert doc.links() == [{"text": "yes", "url": "good"}]
+    assert doc.images() == []
+
+
+def test_outline_handles_depth_collisions_punctuation_and_unicode():
+    doc = from_text("# Héllo, *世界*!\nintro\n### Child\ninside\n# Héllo 世界\n# Héllo 世界-1")
+    first, second, third = doc.heading_tree()
+    assert [first.anchor, second.anchor, third.anchor] == ["héllo-世界", "héllo-世界-1", "héllo-世界-1-1"]
+    assert first.sections[0].content == "intro"
+    assert first.children[0].anchor == "child"
+    assert first.children[0].sections[0].content == "inside"
+
+
+def test_nested_emphasis_and_inline_code_delimiters():
+    nodes = from_text("*outer **bold** and `*`*").sections[0].inlines
+    assert len(nodes) == 1
+    assert nodes[0].kind == "emphasis"
+    assert [(child.kind, child.text) for child in nodes[0].children if child.kind != "text"] == [
+        ("strong", "bold"), ("code", "*")
+    ]

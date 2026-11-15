@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 from typing import Iterable, List, NamedTuple, Sequence, Tuple
 
 from . import constants as syntax
+from .inline import parse_inline, reference_definition
 from .models import (
     ListItem,
     ListSection,
@@ -122,6 +123,7 @@ class _BlockParser:
         self.drop_comments = drop_comments
         self.drop_details = drop_details
         self.hidden: set[int] = set()
+        self.references: dict[str, str] = {}
 
     def _visible(self, lines: Sequence[_Line]) -> str:
         return "\n".join(line.text for line in lines if line.number not in self.hidden)
@@ -179,11 +181,14 @@ class _BlockParser:
                     body.append(lines[i])
                 i += 1
             blocks = self.blocks(body)
-            parts = [block.content for block in blocks if not isinstance(block, ListSection)]
-            items.append(ListItem("\n\n".join(parts), 0, marker in ".)"))
+            own_blocks = [block for block in blocks if not isinstance(block, ListSection)]
+            text = "\n\n".join(block.content for block in own_blocks)
+            items.append(ListItem(text, 0, marker in ".)", own_blocks))
             for block in blocks:
                 if isinstance(block, ListSection):
-                    items.extend(ListItem(child.text, child.level + 1, child.ordered) for child in block.items)
+                    items.extend(
+                        ListItem(child.text, child.level + 1, child.ordered, child._blocks) for child in block.items
+                    )
         end = i
         while end > start + 1 and _blank(lines[end - 1].text):
             end -= 1
@@ -205,6 +210,7 @@ class _BlockParser:
             i += 1
             if _blank(text):
                 continue
+            definition = reference_definition(text)
             heading = syntax.ATX.match(text)
             fence = syntax.FENCE.match(text)
             if heading:
@@ -246,6 +252,10 @@ class _BlockParser:
             elif syntax.HTML_BLOCK.match(text) or syntax.COMPLETE_TAG.fullmatch(text):
                 i, details = _html_end(lines, start)
                 section = _section(SectionType.HTML, lines[start:i], meta={"tag": "details"} if details else {})
+            elif definition:
+                label, url = definition
+                self.references.setdefault(label, url)
+                section = _section(SectionType.PARAGRAPH, lines[start:i], meta={"reference_definition": True})
             elif _table_header(lines, start):
                 headers = _cells(text)
                 align = []
@@ -278,12 +288,13 @@ class _BlockParser:
                         SectionType.HEADER, lines[start:i], depth=1 if underline[1][0] == "=" else 2, content=content
                     )
                 else:
-                    kind = (
-                        SectionType.IMAGE
-                        if re.fullmatch(r"!\[[^\]]*\]\(.+\)", text.strip()) and i == start + 1
-                        else SectionType.PARAGRAPH
-                    )
+                    kind = SectionType.PARAGRAPH
+                    if i == start + 1 and text.lstrip().startswith("!["):
+                        nodes = parse_inline(text.strip(), self.references)
+                        if len(nodes) == 1 and nodes[0].kind == "image":
+                            kind = SectionType.IMAGE
                     section = _section(kind, lines[start:i])
+            section._references = self.references
             if (self.drop_comments and section.type == SectionType.COMMENT) or (
                 self.drop_details and section.type == SectionType.HTML and section.meta.get("tag") == "details"
             ):
