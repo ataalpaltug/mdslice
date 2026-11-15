@@ -37,3 +37,8 @@ def test_gfm_nested_tasks_280():
     assert [(t["text"], t["checked"]) for t in tasks] == [
         ("foo", True), ("bar", False), ("baz", True), ("bim", False)
     ]
+
+
+def test_commonmark_315_gfm_295_empty_item_keeps_following_sibling():
+    listing, = from_text("* a\n*\n\n* c")
+    assert [item.text for item in listing.items] == ["a", "", "c"]

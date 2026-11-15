@@ -194,6 +194,8 @@ class _BlockParser:
                 text = lines[i].text.expandtabs(4)
                 if _blank(text):
                     if len(body) == 1 and not body[0].text:
+                        while i < len(lines) and _blank(lines[i].text):
+                            i += 1
                         break
                     body.append(_Line(lines[i].number, ""))
                 elif text.startswith(" " * indent):
