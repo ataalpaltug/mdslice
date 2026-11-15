@@ -18,6 +18,10 @@ The parser remains independent of external runtime libraries. The flat section l
 
 Parsed sections and JSON now include inclusive source ranges. Consumers can use typed list, table, and recursive quote sections, including GitHub alerts. A heading tree exposes anchors and directly owned content. Inline nodes distinguish literal code from links, images and emphasis. File and iterable entry points buffer source lines per document.
 
+Nested task extraction includes child checkboxes in document order. Multiline reference definitions, hard line breaks, GFM strikethrough and extended autolinks are recognized. Link destinations use URI percent encoding. Raw HTML headings share anchor numbering with Markdown headings. Frontmatter still accepts a leading metadata mapping, while a pair of thematic breaks retains its Markdown meaning.
+
+The regression cases are adapted from John MacFarlane’s [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) and [GFM 0.29](https://github.github.com/gfm/), published under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ## [0.5.0]
 
 - Added package-level `parse_lines` alongside `from_text`. The `mdslice.parser.parse_lines` import from 0.2.0 continues to work. Iterables can contain lines with or without terminators.

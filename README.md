@@ -150,9 +150,9 @@ The parser preserves HTML blocks and comments by default. Pass `drop_comments=Tr
 
 ### Navigating headings and inline content
 
-`heading_tree()` returns top-level heading nodes. Each node has its heading, anchor, directly owned sections, and child headings. Content preceding the first heading remains accessible through `doc.sections`. Anchors use lowercase heading text, retain Unicode letters, replace spaces with hyphens and disambiguate duplicate anchors with numeric suffixes.
+`heading_tree()` returns top-level heading nodes. Each node has its heading, anchor, directly owned sections, and child headings. Raw HTML headings participate in the same outline and duplicate-anchor numbering as Markdown headings. Content preceding the first heading remains accessible through `doc.sections`. Anchors use lowercase heading text, retain Unicode letters, replace spaces with hyphens and disambiguate duplicate anchors with numeric suffixes.
 
-`section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. Kinds include `text`, `link`, `image`, `code`, `emphasis`, `strong`, `anchor`, and `html`. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use definitions elsewhere in the document, including labels, destinations and titles that span lines. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
+`section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. Kinds include `text`, `link`, `image`, `code`, `emphasis`, `strong`, `strikethrough`, `hardbreak`, `anchor`, and `html`. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use definitions elsewhere in the document, including labels, destinations and titles that span lines. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
 
 ## Command Line
 
@@ -187,7 +187,7 @@ The main container for a parsed Markdown file.
 - `search(pattern, flags, literal=False)`: Returns all sections whose content matches a regex. Pass `literal=True` to match `pattern` as plain text (useful when it contains regex metacharacters, e.g. `C++`).
 - `get_header_section(title, flags, literal=False)`: Returns a sub-document from the matched header to the next same-or-higher-level header, or `None` if no header matches. `literal=True` matches `title` as plain text.
 - `map_sections(mapper)`: Returns a new document with each section transformed (warnings are preserved).
-- `frontmatter()`: Parses the leading YAML frontmatter (`INFO`) section into a dict. Supports `key: value` pairs, inline lists (`tags: [a, b]`), and block sequences (`- item` lines under a key). This is a minimal, zero-dependency parser: every scalar is returned as a `str` (no int/bool coercion) and nested mappings are not supported.
+- `frontmatter()`: Parses a leading, delimited YAML mapping (`INFO`) into a dict. A leading `---` without a metadata key follows the Markdown thematic-break rules. Supports `key: value` pairs, inline lists (`tags: [a, b]`), and block sequences (`- item` lines under a key). This is a minimal, zero-dependency parser: every scalar is returned as a `str` (no int/bool coercion) and nested mappings are not supported.
 - `tasks()`: Returns task-list items as `{"checked": bool, "text": str}` dicts (e.g. from `- [x] done` / `- [ ] todo`).
 - `links()`: Returns inline Markdown links as `{"text": str, "url": str}` dicts (images excluded).
 - `images()`: Returns inline images as `{"alt": str, "url": str}` dicts.
