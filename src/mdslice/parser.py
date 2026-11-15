@@ -136,7 +136,17 @@ class _BlockParser:
             marker = syntax.QUOTE.match(lines[i].text)
             if marker:
                 text = marker[1]
-                lazy = not _interrupt(text) and not syntax.INDENTED.match(text)
+                leaf = text
+                while True:
+                    nested = syntax.QUOTE.match(leaf)
+                    item = syntax.ITEM.match(leaf)
+                    if nested:
+                        leaf = nested[1]
+                    elif item:
+                        leaf = item[4] or ""
+                    else:
+                        break
+                lazy = not _interrupt(leaf) and not syntax.INDENTED.match(leaf)
             elif lazy and not _interrupt(lines[i].text):
                 text = lines[i].text
             else:
@@ -165,13 +175,15 @@ class _BlockParser:
             if not match or match[2][-1] != marker or syntax.BREAK.match(lines[i].text):
                 break
             spaces = len((match[3] or " ").expandtabs(4))
-            padding = spaces if spaces <= 4 else 1
+            padding = spaces if match[4] and spaces <= 4 else 1
             indent = len(match[1]) + len(match[2]) + padding
-            body = [_Line(lines[i].number, " " * (spaces - padding) + (match[4] or ""))]
+            body = [_Line(lines[i].number, (" " * (spaces - padding) + match[4]) if match[4] else "")]
             i += 1
             while i < len(lines):
                 text = lines[i].text.expandtabs(4)
                 if _blank(text):
+                    if len(body) == 1 and not body[0].text:
+                        break
                     body.append(_Line(lines[i].number, ""))
                 elif text.startswith(" " * indent):
                     body.append(_Line(lines[i].number, text[indent:]))

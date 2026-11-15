@@ -407,7 +407,14 @@ class MarkdownDocument:
     def tasks(self) -> List[dict[str, Any]]:
         result: List[dict[str, Any]] = []
         for sec in self.sections:
-            if sec.type == SectionType.LIST:
+            if isinstance(sec, ListSection):
+                for item in sec.items:
+                    if item._blocks and item._blocks[0].type != SectionType.PARAGRAPH:
+                        continue
+                    task = re.match(r"^\[([ xX])\](?:\s+|$)(.*)", item.text, re.DOTALL)
+                    if task:
+                        result.append({"checked": task[1].lower() == "x", "text": task[2].strip()})
+            elif sec.type == SectionType.LIST:
                 for m in _TASK_ITEM_RE.finditer(sec.content):
                     result.append({
                         "checked": m.group(1).lower() == "x",

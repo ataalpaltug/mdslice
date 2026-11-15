@@ -15,3 +15,25 @@ def test_consumer_can_export_cells_and_nested_items():
         ListItem("second", 0, False),
     ]
     assert doc.to_dict()["sections"][1]["items"][1] == {"text": "nested", "level": 1, "ordered": True}
+
+
+def test_commonmark_empty_list_markers_279_280():
+    item, = from_text("-   \n  foo")
+    assert [i.text for i in item.items] == ["foo"]
+    item, paragraph = from_text("-\n\n  foo")
+    assert [i.text for i in item.items] == [""]
+    assert paragraph.content.strip() == "foo"
+
+
+def test_commonmark_lazy_nested_container_continuations_250_292():
+    quote, = from_text("> > > foo\nbar")
+    assert quote.children[0].children[0].children[0].content == "foo\nbar"
+    quote, = from_text("> 1. > Blockquote\ncontinued here.")
+    assert quote.children[0].items[0].text.endswith("continued here.")
+
+
+def test_gfm_nested_tasks_280():
+    tasks = from_text("- [x] foo\n  - [ ] bar\n  - [x] baz\n- [ ] bim").tasks()
+    assert [(t["text"], t["checked"]) for t in tasks] == [
+        ("foo", True), ("bar", False), ("baz", True), ("bim", False)
+    ]
