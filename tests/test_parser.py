@@ -75,6 +75,7 @@ Paragraph after
     def test_switching_blocks_flushes(self):
         content = """First line
 - list item
+
 Second para
 """
         with TemporaryDirectory() as td:
@@ -128,7 +129,10 @@ console.log("hello");
 Paragraph
 - List
 > Quote
+
 | Table |
+| --- |
+
 ![Image](img.png)
 """
         with TemporaryDirectory() as td:

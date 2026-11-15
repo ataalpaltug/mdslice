@@ -1,27 +1,24 @@
-from __future__ import annotations
+"""Patterns for the block parser. Indentation is significant for block markers."""
 
 import re
 
-from .models import SectionType
-
-# Matches opening/closing fences of backticks or tildes
-
-_HEADER_RE = re.compile(r"^(#{1,6})\s*(.*)$")
-_FENCE_OPEN_RE = re.compile(r"^([`~]{3,})(.*)$")
-_FENCE_CLOSE_RE = re.compile(r"^([`~]{3,})\s*$")
-_TABLE_RE = re.compile(r"^\|.*\|\s*$")
-_IMAGE_RE = re.compile(r"^!\[[^\]]*\]\([^\)]*\)")
-_QUOTE_RE = re.compile(r"^>\s?")
-_LIST_RE = re.compile(r"^(?:[*+-]|\d+\.)\s+")
-_ORDERED_LIST_RE = re.compile(r"^\d+\.\s+")
-_SETEXT_H1_RE = re.compile(r"^={3,}\s*$")
-_SETEXT_H2_RE = re.compile(r"^-{3,}\s*$")
-
-PATTERNS = [
-    (_TABLE_RE, SectionType.TABLE),
-    (_IMAGE_RE, SectionType.IMAGE),
-    (_QUOTE_RE, SectionType.QUOTE),
-    (_LIST_RE, SectionType.LIST),
-]
+ATX = re.compile(r"^ {0,3}(#{1,6})(?=[ \t]|$)(.*)$")
+SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+FENCE = re.compile(r"^ {0,3}(`{3,}(?!`)[^`]*|~{3,}.*)$")
+FENCE_PARTS = re.compile(r"(`+|~+)(.*)")
+BREAK = re.compile(r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
+QUOTE = re.compile(r"^ {0,3}>[ \t]?(.*)$")
+ITEM = re.compile(r"^( {0,3})([*+-]|\d{1,9}[.)])(?:([ \t]+)(.*)|$)")
+INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
+HTML_BLOCK = re.compile(
+    r"^ {0,3}</?(?:address|article|aside|base|blockquote|body|caption|center|col|colgroup|dd|details|dialog|"
+    r"dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|"
+    r"iframe|legend|li|link|main|menu|nav|ol|p|pre|script|section|style|summary|table|tbody|td|textarea|"
+    r"tfoot|th|thead|title|tr|ul)(?=[\s/>]|$)",
+    re.I,
+)
+COMPLETE_TAG = re.compile(r"""^ {0,3}</?[A-Za-z][\w-]*(?:\s+[^\s<>]+)*\s*/?>[ \t]*$""")
+COMMENT = re.compile(r"^ {0,3}<!--")
+CELL_DELIMITER = re.compile(r":?-+:?")
 
 DEPTH = "depth"

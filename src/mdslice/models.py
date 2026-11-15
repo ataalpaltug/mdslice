@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import IntEnum, auto
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Union
@@ -28,6 +28,9 @@ class SectionType(IntEnum):
     TABLE = auto()
     IMAGE = auto()
     QUOTE = auto()
+    THEMATIC_BREAK = auto()
+    HTML = auto()
+    COMMENT = auto()
 
 class WarningType(IntEnum):
     UNCLOSED_FRONTMATTER = auto()
@@ -69,6 +72,9 @@ class ParsedSection:
     depth: int = 0
     meta: dict[str, Any] = field(default_factory=dict)
 
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+
     def __post_init__(self) -> None:
         # Callers may still pass meta=None explicitly; normalise to a dict so
         # `section.meta.get(...)` is always safe.
@@ -80,6 +86,42 @@ class ParsedSection:
 
     def __str__(self) -> str:
         return f"<{self.type.name}: {self.content!r}>"
+
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": self.type.name,
+            "content": self.content,
+            "header_depth": self.depth,
+            **({"start_line": self.start_line} if self.start_line is not None else {}),
+            **({"end_line": self.end_line} if self.end_line is not None else {}),
+            **({"meta": self.meta} if self.meta else {}),
+        }
+
+
+@dataclass
+class TableSection(ParsedSection):
+    headers: List[str] = field(default_factory=list)
+    rows: List[List[str]] = field(default_factory=list)
+    align: List[Optional[str]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(super().to_dict(), headers=self.headers, rows=self.rows, align=self.align)
+
+
+@dataclass
+class ListItem:
+    text: str
+    level: int
+    ordered: bool
+
+
+@dataclass
+class ListSection(ParsedSection):
+    items: List[ListItem] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(super().to_dict(), items=[asdict(item) for item in self.items])
 
 
 class MarkdownDocument:
@@ -122,15 +164,7 @@ class MarkdownDocument:
     def to_dict(self) -> dict[str, Any]:
         return {
             "path": str(self.path) if self.path is not None else None,
-            "sections": [
-                {
-                    "type": s.type.name,
-                    "content": s.content,
-                    "header_depth": s.depth,
-                    **({"meta": s.meta} if s.meta else {}),
-                }
-                for s in self.sections
-            ],
+            "sections": [section.to_dict() for section in self.sections],
             "warnings": [
                 {
                     "type": warn.type.name,

@@ -1,5 +1,14 @@
 from .main import check_path, from_text, main, parse_markdown_file
-from .models import MarkdownDocument, ParsedSection, ParseWarning, SectionType, WarningType
+from .models import (
+    ListItem,
+    ListSection,
+    MarkdownDocument,
+    ParsedSection,
+    ParseWarning,
+    SectionType,
+    TableSection,
+    WarningType,
+)
 from .parser import parse_lines
 
 __version__ = "0.5.0"
@@ -13,6 +22,9 @@ __all__ = [
     "MarkdownDocument",
     "SectionType",
     "ParsedSection",
+    "ListItem",
+    "ListSection",
+    "TableSection",
     "ParseWarning",
     "WarningType",
     "__version__",

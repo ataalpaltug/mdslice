@@ -1,225 +1,235 @@
 from __future__ import annotations
 
-from typing import Any, Iterable, List, Optional
+import re
+from typing import Iterable, List, NamedTuple, Sequence, Tuple
 
-from .constants import (
-    _FENCE_CLOSE_RE,
-    _FENCE_OPEN_RE,
-    _HEADER_RE,
-    _ORDERED_LIST_RE,
-    _SETEXT_H1_RE,
-    _SETEXT_H2_RE,
-    PATTERNS,
+from . import constants as syntax
+from .models import (
+    ListItem,
+    ListSection,
+    MarkdownDocument,
+    ParsedSection,
+    ParseWarning,
+    SectionType,
+    TableSection,
+    WarningType,
 )
-from .models import MarkdownDocument, ParsedSection, ParseWarning, SectionType, WarningType
 
 
-def _flush(
-    buffer: List[str],
-    md: MarkdownDocument,
-    sec_type: SectionType,
-    header_depth: int = 0,
-    meta: Optional[dict[str, Any]] = None,
-) -> None:
-    """
-    Flushes the provided buffer content into a MarkdownDocument section and clears the buffer.
+class _Line(NamedTuple):
+    number: int
+    text: str
 
-    This function processes the accumulated text content in the buffer and appends it as a
-    section to the specified MarkdownDocument instance. It is primarily responsible for creating
-    a section with the given type, content, header depth, and optional metadata. Once the section
-    is added, the buffer is cleared to allow for subsequent content accumulation.
 
-    :param buffer: A list of strings representing the accumulated content to process and add
-        to the MarkdownDocument. If empty, no operation will be performed.
-    :param md: The MarkdownDocument instance to which the new section will be added.
-    :param sec_type: The SectionType defining the type of section to be created.
-    :param header_depth: The depth of the section's header, often based on its hierarchical
-        level. Default is 0.
-    :param meta: An optional dictionary containing metadata associated with the section.
+def _raw(lines: Sequence[_Line]) -> str:
+    return "\n".join(line.text for line in lines)
 
-    :return: None
-    """
-    if not buffer:
-        return
-    content = "\n".join(buffer).rstrip("\n")
-    md.add_section(
-        ParsedSection(type=sec_type, content=content, depth=header_depth, meta=meta)
+
+def _blank(text: str) -> bool:
+    return not text.strip() or text.strip() == "&nbsp;"
+
+
+def _cells(text: str) -> List[str]:
+    cells = []
+    buf: List[str] = []
+    escaped = False
+    for char in text.strip():
+        if char == "|" and escaped:
+            buf[-1] = "|"
+        elif char == "|":
+            cells.append("".join(buf).strip())
+            buf.clear()
+        else:
+            buf.append(char)
+        escaped = char == "\\" and not escaped
+    cells.append("".join(buf).strip())
+    if text.lstrip().startswith("|"):
+        cells.pop(0)
+    if not cells[-1] and text.rstrip().endswith("|"):
+        cells.pop()
+    return cells
+
+
+def _table_header(lines: Sequence[_Line], i: int) -> bool:
+    if i + 1 >= len(lines) or "|" not in lines[i].text or syntax.INDENTED.match(lines[i + 1].text):
+        return False
+    delimiters = _cells(lines[i + 1].text)
+    return bool(
+        delimiters
+        and all(syntax.CELL_DELIMITER.fullmatch(d) for d in delimiters)
+        and len(delimiters) == len(_cells(lines[i].text))
     )
-    buffer.clear()
+
+
+def _interrupt(text: str) -> bool:
+    item = syntax.ITEM.match(text)
+    return bool(
+        _blank(text)
+        or syntax.ATX.match(text)
+        or syntax.FENCE.match(text)
+        or syntax.BREAK.match(text)
+        or syntax.QUOTE.match(text)
+        or syntax.COMMENT.match(text)
+        or syntax.HTML_BLOCK.match(text)
+        or (item and item[4] and (not item[2][0].isdigit() or int(item[2][:-1]) == 1))
+    )
+
+
+def _section(kind: SectionType, lines: Sequence[_Line], **kwargs) -> ParsedSection:
+    content = kwargs.pop("content", _raw(lines))
+    return ParsedSection(kind, content, start_line=lines[0].number, end_line=lines[-1].number, **kwargs)
+
+
+def _list(lines: Sequence[_Line], start: int, doc: MarkdownDocument) -> Tuple[ListSection, int]:
+    first = syntax.ITEM.match(lines[start].text)
+    assert first
+    marker = first[2][-1]
+    items: List[ListItem] = []
+    i = start
+    while i < len(lines):
+        match = syntax.ITEM.match(lines[i].text)
+        if not match or match[2][-1] != marker or syntax.BREAK.match(lines[i].text):
+            break
+        spaces = len((match[3] or " ").expandtabs(4))
+        padding = spaces if spaces <= 4 else 1
+        indent = len(match[1]) + len(match[2]) + padding
+        body = [_Line(lines[i].number, " " * (spaces - padding) + (match[4] or ""))]
+        i += 1
+        while i < len(lines):
+            text = lines[i].text.expandtabs(4)
+            if _blank(text):
+                body.append(_Line(lines[i].number, ""))
+            elif text.startswith(" " * indent):
+                body.append(_Line(lines[i].number, text[indent:]))
+            elif syntax.ITEM.match(text) or _interrupt(text) or _blank(body[-1].text):
+                break
+            else:
+                body.append(lines[i])
+            i += 1
+        blocks = _blocks(body, doc)
+        parts = [block.content for block in blocks if not isinstance(block, ListSection)]
+        items.append(ListItem("\n\n".join(parts), 0, marker in ".)"))
+        for block in blocks:
+            if isinstance(block, ListSection):
+                items.extend(ListItem(child.text, child.level + 1, child.ordered) for child in block.items)
+    end = i
+    while end > start + 1 and _blank(lines[end - 1].text):
+        end -= 1
+    return ListSection(
+        SectionType.LIST,
+        _raw(lines[start:end]),
+        meta={"ordered": marker in ".)"},
+        start_line=lines[start].number,
+        end_line=lines[end - 1].number,
+        items=items,
+    ), i
+
+
+def _blocks(lines: Sequence[_Line], doc: MarkdownDocument) -> List[ParsedSection]:
+    sections: List[ParsedSection] = []
+    i = 0
+    while i < len(lines):
+        start = i
+        text = lines[i].text
+        i += 1
+        if _blank(text):
+            continue
+        heading = syntax.ATX.match(text)
+        fence = syntax.FENCE.match(text)
+        if heading:
+            content = re.sub(r"[ \t]+#+[ \t]*$", "", heading[2]).strip()
+            section = _section(SectionType.HEADER, lines[start:i], depth=len(heading[1]), content=content)
+        elif fence:
+            parts = syntax.FENCE_PARTS.fullmatch(fence[1])
+            assert parts
+            marker, info = parts.groups()
+            close = re.compile(r"^ {0,3}" + marker[0] + "{" + str(len(marker)) + r",}[ \t]*$")
+            while i < len(lines) and not close.fullmatch(lines[i].text):
+                i += 1
+            if i < len(lines):
+                i += 1
+            else:
+                doc.warnings.append(
+                    ParseWarning(WarningType.UNCLOSED_FENCE, "Missing end of Code Block", lines[start].number)
+                )
+            section = _section(SectionType.CODE, lines[start:i], meta={"lang": info.split()[0]} if info.strip() else {})
+        elif syntax.INDENTED.match(text):
+            while i < len(lines) and (_blank(lines[i].text) or syntax.INDENTED.match(lines[i].text)):
+                i += 1
+            end = i
+            while end > start + 1 and _blank(lines[end - 1].text):
+                end -= 1
+            section = _section(SectionType.CODE, lines[start:end])
+        elif syntax.BREAK.match(text):
+            section = _section(SectionType.THEMATIC_BREAK, lines[start:i])
+        elif syntax.QUOTE.match(text):
+            while i < len(lines) and (syntax.QUOTE.match(lines[i].text) or not _interrupt(lines[i].text)):
+                i += 1
+            section = _section(SectionType.QUOTE, lines[start:i])
+        elif syntax.ITEM.match(text):
+            section, i = _list(lines, start, doc)
+        elif syntax.COMMENT.match(text):
+            while "-->" not in lines[i - 1].text and i < len(lines):
+                i += 1
+            section = _section(SectionType.COMMENT, lines[start:i])
+        elif syntax.HTML_BLOCK.match(text) or syntax.COMPLETE_TAG.fullmatch(text):
+            while i < len(lines) and not _blank(lines[i].text):
+                i += 1
+            section = _section(SectionType.HTML, lines[start:i])
+        elif _table_header(lines, start):
+            headers = _cells(text)
+            align = []
+            for delimiter in _cells(lines[i].text):
+                left, right = delimiter.startswith(":"), delimiter.endswith(":")
+                align.append("center" if left and right else "left" if left else "right" if right else None)
+            i += 1
+            rows = []
+            while i < len(lines) and not _interrupt(lines[i].text):
+                cells = _cells(lines[i].text)
+                rows.append((cells + [""] * len(headers))[: len(headers)])
+                i += 1
+            section = TableSection(
+                SectionType.TABLE,
+                _raw(lines[start:i]),
+                start_line=lines[start].number,
+                end_line=lines[i - 1].number,
+                headers=headers,
+                rows=rows,
+                align=align,
+            )
+        else:
+            while i < len(lines) and not syntax.SETEXT.match(lines[i].text) and not _interrupt(lines[i].text):
+                i += 1
+            underline = syntax.SETEXT.match(lines[i].text) if i < len(lines) else None
+            if underline:
+                content = _raw(lines[start:i]).strip()
+                i += 1
+                section = _section(
+                    SectionType.HEADER, lines[start:i], depth=1 if underline[1][0] == "=" else 2, content=content
+                )
+            else:
+                kind = (
+                    SectionType.IMAGE
+                    if re.fullmatch(r"!\[[^\]]*\]\(.+\)", text.strip()) and i == start + 1
+                    else SectionType.PARAGRAPH
+                )
+                section = _section(kind, lines[start:i])
+        sections.append(section)
+    return sections
 
 
 def parse_lines(lines: Iterable[str]) -> MarkdownDocument:
-    """
-    Parses an iterable of strings into a structured Markdown document.
-
-    This function processes lines of text and constructs a `MarkdownDocument` object by
-    interpreting various Markdown elements such as headers, code blocks, lists, tables,
-    and paragraphs. It handles fenced code blocks, Setext-style headers,
-    and other Markdown-specific features. The function ensures each recognized Markdown
-    section is appropriately parsed and added to the hierarchical structure of the output.
-
-    :param lines: An iterable of strings representing lines of a Markdown document.
-        Each string represents one line, with or without its line ending.
-    :return: A `MarkdownDocument` instance containing the structured representation of
-        the parsed Markdown input.
-    :rtype: MarkdownDocument
-    """
-    md = MarkdownDocument()
-    current_buffer: List[str] = []
-    current_type: SectionType = SectionType.NONE
-    current_header_depth = 0
-
-    in_code_block = False
-    fence_char: str = ""
-    fence_len: int = 0
-    code_lang: Optional[str] = None
-    current_list_ordered: Optional[bool] = None
-
-    in_frontmatter = False
-    frontmatter_buffer: List[str] = []
-    frontmatter_start_line = 0
-    line_count = 0
-
-    def flush_current():
-        nonlocal md, current_type, current_header_depth, code_lang, current_list_ordered
-        if current_type == SectionType.NONE:
-            return
-
-        if current_type == SectionType.CODE:
-            meta: Optional[dict[str, Any]] = {"lang": code_lang} if code_lang else None
-        elif current_type == SectionType.LIST:
-            meta = {"ordered": current_list_ordered} if current_list_ordered is not None else None
-        else:
-            meta = None
-
-        _flush(current_buffer, md, current_type, current_header_depth, meta=meta)
-        current_type = SectionType.NONE
-        current_header_depth = 0
-        code_lang = None
-        current_list_ordered = None
-
-    for raw_line in lines:
-        line = raw_line.rstrip("\r\n")
-        stripped = line.strip()
-
-        # YAML Frontmatter
-        line_count += 1
-        if line_count == 1 and stripped.startswith("---"):
-            in_frontmatter = True
-            frontmatter_start_line = line_count
-            continue
-        if in_frontmatter:
-            if stripped == "---":
-                in_frontmatter = False
-                _flush(frontmatter_buffer, md, SectionType.INFO)
-                continue
-            else:
-                frontmatter_buffer.append(line)
-                continue
-
-        if in_code_block:
-            current_buffer.append(line)
-            m_close = _FENCE_CLOSE_RE.match(stripped)
-            if (
-                m_close
-                and fence_char
-                and m_close.group(1)[0] == fence_char
-                and len(m_close.group(1)) >= fence_len
-            ):
-                flush_current()
-                in_code_block = False
-                fence_char = ""
-                fence_len = 0
-            continue
-
-        # Blank line flushes
-        if stripped == "" or stripped == "&nbsp;":
-            flush_current()
-            continue
-
-        m_open = _FENCE_OPEN_RE.match(stripped)
-        if m_open:
-            flush_current()
-            fence = m_open.group(1)
-            rest = (m_open.group(2) or "").strip()
-            code_lang = rest.split()[0] if rest else None
-            in_code_block = True
-            current_type = SectionType.CODE
-            fence_char = fence[0]
-            fence_len = len(fence)
-            current_buffer.append(line)
-            continue
-
-        # Header
-        m_header = _HEADER_RE.match(stripped)
-        if m_header:
-            flush_current()
-            hashes, content = m_header.groups()
-            md.add_section(
-                ParsedSection(SectionType.HEADER, content.strip(), depth=len(hashes))
-            )
-            continue
-
-        # Setext Header
-        m1 = _SETEXT_H1_RE.match(stripped)
-        m2 = _SETEXT_H2_RE.match(stripped)
-        if (m1 or m2) and current_type == SectionType.PARAGRAPH:
-            # Re-interpret previous paragraph as header
-            content = "\n".join(current_buffer).strip()
-            current_buffer.clear()
-            current_type = SectionType.NONE
-            depth = 1 if m1 else 2
-            md.add_section(ParsedSection(SectionType.HEADER, content, depth=depth))
-            continue
-
-        # Pattern search for list, table, etc.
-        matched = False
-        for regex, sec_type in PATTERNS:
-            if regex.match(stripped):
-                if sec_type == SectionType.IMAGE:
-                    flush_current()
-                    md.add_section(ParsedSection(sec_type, stripped))
-                else:
-                    line_ordered = bool(_ORDERED_LIST_RE.match(stripped)) if sec_type == SectionType.LIST else None
-                    if current_type not in (SectionType.NONE, sec_type) or (
-                        sec_type == SectionType.LIST
-                        and current_type == SectionType.LIST
-                        and line_ordered != current_list_ordered
-                    ):
-                        flush_current()
-                    if sec_type == SectionType.LIST and current_type != SectionType.LIST:
-                        current_list_ordered = line_ordered
-                    current_type = sec_type
-                    current_buffer.append(line)
-                matched = True
-                break
-
-        # Flush last section
-        if not matched:
-            if current_type not in (SectionType.NONE, SectionType.PARAGRAPH):
-                flush_current()
-            current_type = SectionType.PARAGRAPH
-            current_buffer.append(line)
-
-    if in_frontmatter:
-        md.warnings.append(
-            ParseWarning(
-                type=WarningType.UNCLOSED_FRONTMATTER,
-                message="Missing end of Frontmatter",
-                line=frontmatter_start_line,
-            )
-        )
-        current_type = SectionType.PARAGRAPH
-        current_buffer.extend(frontmatter_buffer)
-
-    if in_code_block:
-        md.warnings.append(
-            ParseWarning(
-                type=WarningType.UNCLOSED_FENCE,
-                message="Missing end of Code Block",
-                line=None,
-            )
-        )
-
-    flush_current()
-    return md
+    """Parse one logical line per item with optional line endings and inclusive source ranges."""
+    source = [_Line(i, text.rstrip("\r\n")) for i, text in enumerate(lines, 1)]
+    doc = MarkdownDocument()
+    if source and source[0].text == "---":
+        close = next((i for i in range(1, len(source)) if source[i].text.strip() == "---"), None)
+        if close is not None:
+            doc.add_section(_section(SectionType.INFO, source[: close + 1], content=_raw(source[1:close])))
+            source = source[close + 1 :]
+        elif len(source) > 1 and ":" in source[1].text:
+            doc.warnings.append(ParseWarning(WarningType.UNCLOSED_FRONTMATTER, "Missing end of Frontmatter", 1))
+            doc.add_section(_section(SectionType.PARAGRAPH, source[1:]))
+            return doc
+    doc.sections.extend(_blocks(source, doc))
+    return doc
