@@ -8,7 +8,7 @@ from enum import IntEnum, auto
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Union
 
-from .inline import Inline, html_nodes, parse_inline, visible_text
+from .inline import Inline, html_headings, html_nodes, parse_inline, visible_text
 
 _TASK_ITEM_RE = re.compile(r"^[-*+]\s+\[([ xX])\]\s+(.*)", re.MULTILINE)
 
@@ -433,17 +433,33 @@ class MarkdownDocument:
             for inline in section.inlines:
                 yield from (child for child in inline.walk() if child.kind == kind)
 
+    def _outline_entries(self) -> Iterator[tuple[ParsedSection, Optional[str]]]:
+        for section in self.sections:
+            if section.is_header():
+                yield section, visible_text(section.inlines)
+                continue
+            yield section, None
+            if section.type == SectionType.HTML:
+                for depth, title, first, last in html_headings(section.content):
+                    start = section.start_line
+                    heading = ParsedSection(
+                        SectionType.HEADER, title, depth,
+                        start_line=start + first - 1 if start is not None else None,
+                        end_line=start + last - 1 if start is not None else None,
+                    )
+                    yield heading, title
+
     def heading_tree(self) -> List[HeadingNode]:
         roots: List[HeadingNode] = []
         stack: List[HeadingNode] = []
         used: set[str] = set()
         counts: dict[str, int] = {}
-        for section in self.sections:
-            if not section.is_header():
+        for section, title in self._outline_entries():
+            if title is None:
                 if stack:
                     stack[-1].sections.append(section)
                 continue
-            title = visible_text(section.inlines).lower()
+            title = title.lower()
             base = "".join(char for char in title if char in " -_" or unicodedata.category(char)[0] in "LMN")
             base = base.replace(" ", "-")
             anchor = base

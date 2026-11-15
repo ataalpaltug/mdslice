@@ -45,3 +45,17 @@ def test_nested_emphasis_and_inline_code_delimiters():
     assert [(child.kind, child.text) for child in nodes[0].children if child.kind != "text"] == [
         ("strong", "bold"), ("code", "*")
     ]
+
+
+def test_raw_html_heading_anchor_matches_github_rendered_awesome_readme():
+    doc = from_text(
+        "<div>\n\t<h2>\n\t\t<a>Supercharge</a>\n\t\t<br>\n"
+        "\t\t<sup>Elevate your Mac experience</sup>\n\t</h2>\n</div>\n\n"
+        "## SuperchargeElevate your Mac experience"
+    )
+    raw, duplicate = doc.heading_tree()
+    assert raw.anchor == "superchargeelevate-your-mac-experience"
+    assert duplicate.anchor == raw.anchor + "-1"
+    assert (raw.heading.depth, raw.heading.start_line, raw.heading.end_line) == (2, 2, 6)
+    assert doc.sections[0].type.name == "HTML"
+    assert not from_text("~~~\n<h1>literal</h1>\n~~~\n\n<!-- <h2>hidden</h2> -->").heading_tree()

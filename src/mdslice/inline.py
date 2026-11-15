@@ -28,8 +28,16 @@ class _HTMLNodes(HTMLParser):
     def __init__(self):
         super().__init__()
         self.nodes: List[Inline] = []
+        self.headings: List[Tuple[int, str, int, int]] = []
+        self.heading_tag = ""
+        self.heading_start = 0
+        self.heading_parts: List[str] = []
 
     def handle_starttag(self, tag, attrs):
+        if re.fullmatch(r"h[1-6]", tag):
+            self.heading_tag = tag
+            self.heading_start = self.getpos()[0]
+            self.heading_parts.clear()
         attributes = dict(attrs)
         if tag == "img" and attributes.get("src"):
             self.nodes.append(Inline("image", attributes.get("alt") or "", attributes["src"]))
@@ -39,7 +47,18 @@ class _HTMLNodes(HTMLParser):
                 self.nodes.append(Inline("anchor", identifier))
 
 
-def html_nodes(source: str) -> List[Inline]:
+    def handle_data(self, data):
+        if self.heading_tag:
+            self.heading_parts.append(data)
+
+    def handle_endtag(self, tag):
+        if self.heading_tag == tag:
+            title = "".join(self.heading_parts).strip()
+            self.headings.append((int(tag[1]), title, self.heading_start, self.getpos()[0]))
+            self.heading_tag = ""
+
+
+def _html_fragment(source: str) -> _HTMLNodes:
     parser = _HTMLNodes()
     try:
         parser.feed(source)
@@ -47,7 +66,15 @@ def html_nodes(source: str) -> List[Inline]:
     except AssertionError:
         # HTMLParser rejects unknown marked declarations in otherwise ordinary text.
         pass
-    return parser.nodes
+    return parser
+
+
+def html_nodes(source: str) -> List[Inline]:
+    return _html_fragment(source).nodes
+
+
+def html_headings(source: str) -> List[Tuple[int, str, int, int]]:
+    return _html_fragment(source).headings
 
 
 _DEFINITION = re.compile(
