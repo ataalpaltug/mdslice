@@ -40,3 +40,18 @@ def test_closing_hashes_and_fence_warning():
     doc = from_text("## Title ###\n\n~~~py\n# literal")
     assert doc.sections[0].content == "Title"
     assert doc.warnings[0].line == 3
+
+
+def test_frontmatter_and_commonmark_thematic_breaks_96_98():
+    assert [s.type.name for s in from_text("---\nFoo\n---\nBar\n---\nBaz")] == [
+        "THEMATIC_BREAK", "HEADER", "HEADER", "PARAGRAPH"
+    ]
+    assert [s.type.name for s in from_text("---\n---")] == ["THEMATIC_BREAK"] * 2
+    assert from_text("---\n# metadata\n\ntags: [a, b]\n---").frontmatter() == {"tags": ["a", "b"]}
+
+
+@pytest.mark.parametrize("html", ["<?php\n\n  echo '>';\n\n?>", "<!DOCTYPE html>", "<![CDATA[\na < b\n\n]]>"])
+def test_commonmark_html_declarations_180_to_182(html):
+    block, following = from_text(html + "\nokay")
+    assert (block.type, block.content) == (SectionType.HTML, html)
+    assert following.content == "okay"

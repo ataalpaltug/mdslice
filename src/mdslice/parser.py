@@ -74,6 +74,7 @@ def _interrupt(text: str) -> bool:
         or syntax.QUOTE.match(text)
         or syntax.COMMENT.match(text)
         or syntax.HTML_BLOCK.match(text)
+        or _DECLARATIONS.match(text)
         or (item and item[4] and (not item[2][0].isdigit() or int(item[2][:-1]) == 1))
     )
 
@@ -97,6 +98,9 @@ class _DetailsTags(HTMLParser):
             self.depth -= 1
 
 
+_DECLARATIONS = re.compile(r"^ {0,3}(<\?|<!\[CDATA\[|<![A-Z])")
+
+
 def _html_end(lines: Sequence[_Line], start: int) -> Tuple[int, bool]:
     text = lines[start].text.lstrip()
     if re.match(r"<details(?=[\s/>]|$)", text, re.I):
@@ -105,6 +109,13 @@ def _html_end(lines: Sequence[_Line], start: int) -> Tuple[int, bool]:
             tags.feed(lines[i].text + "\n")
             if tags.depth == 0 and not tags.rawdata:
                 return i + 1, True
+    declaration = _DECLARATIONS.match(text)
+    if declaration:
+        terminator = {"<?": "?>", "<![CDATA[": "]]>"}.get(declaration[1], ">")
+        i = start + 1
+        while terminator not in lines[i - 1].text and i < len(lines):
+            i += 1
+        return i, False
     raw_tag = re.match(r"<(script|style|pre|textarea)(?=[\s>]|$)", text, re.I)
     i = start + 1
     if raw_tag:
@@ -261,7 +272,7 @@ class _BlockParser:
                 while "-->" not in lines[i - 1].text and i < len(lines):
                     i += 1
                 section = _section(SectionType.COMMENT, lines[start:i])
-            elif syntax.HTML_BLOCK.match(text) or syntax.COMPLETE_TAG.fullmatch(text):
+            elif _DECLARATIONS.match(text) or syntax.HTML_BLOCK.match(text) or syntax.COMPLETE_TAG.fullmatch(text):
                 i, details = _html_end(lines, start)
                 section = _section(SectionType.HTML, lines[start:i], meta={"tag": "details"} if details else {})
             elif definition:
@@ -322,10 +333,13 @@ def parse_lines(lines: Iterable[str], *, drop_comments: bool = False, drop_detai
     doc = MarkdownDocument()
     if source and source[0].text == "---":
         close = next((i for i in range(1, len(source)) if source[i].text.strip() == "---"), None)
-        if close is not None:
+        metadata = next((line.text for line in source[1:close] if line.text.strip()
+                         and not line.text.lstrip().startswith("#")), "")
+        has_mapping = re.match(r"^[ \t]*[^\s:#][^:]*:(?:\s|$)", metadata)
+        if has_mapping and close is not None:
             doc.add_section(_section(SectionType.INFO, source[: close + 1], content=_raw(source[1:close])))
             source = source[close + 1 :]
-        elif len(source) > 1 and ":" in source[1].text:
+        elif has_mapping and close is None:
             doc.warnings.append(ParseWarning(WarningType.UNCLOSED_FRONTMATTER, "Missing end of Frontmatter", 1))
             doc.add_section(_section(SectionType.PARAGRAPH, source[1:]))
             return doc
