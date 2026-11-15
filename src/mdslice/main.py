@@ -9,7 +9,9 @@ from .models import MarkdownDocument
 from .parser import parse_lines
 
 
-def parse_markdown_file(file_path: Path) -> MarkdownDocument:
+def parse_markdown_file(
+    file_path: Path, *, drop_comments: bool = False, drop_details: bool = False
+) -> MarkdownDocument:
     """
     Parses a markdown file into a MarkdownDocument object.
 
@@ -24,12 +26,12 @@ def parse_markdown_file(file_path: Path) -> MarkdownDocument:
     """
     file_path = check_path(file_path)
     with open(file_path, "r", encoding="utf-8") as fid:
-        md_doc = parse_lines(fid)
+        md_doc = parse_lines(fid, drop_comments=drop_comments, drop_details=drop_details)
     md_doc.add_path(file_path)
     return md_doc
 
 
-def from_text(text: str) -> MarkdownDocument:
+def from_text(text: str, *, drop_comments: bool = False, drop_details: bool = False) -> MarkdownDocument:
     """
     Parse the given text into a MarkdownDocument.
 
@@ -43,7 +45,7 @@ def from_text(text: str) -> MarkdownDocument:
         input Markdown text.
     """
     lines = text.splitlines(keepends=True)
-    return parse_lines(lines)
+    return parse_lines(lines, drop_comments=drop_comments, drop_details=drop_details)
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -67,6 +69,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="version",
         version="%(prog)s {}".format(__version__),
     )
+    parser.add_argument("--drop-comments", action="store_true", help="Omit HTML comment blocks.")
+    parser.add_argument("--drop-details", action="store_true", help="Omit complete HTML details blocks.")
     return parser
 
 
@@ -74,10 +78,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = _build_arg_parser().parse_args(argv)
 
     if args.file == "-":
-        doc = from_text(sys.stdin.read())
+        doc = parse_lines(sys.stdin, drop_comments=args.drop_comments, drop_details=args.drop_details)
     else:
         try:
-            doc = parse_markdown_file(Path(args.file))
+            doc = parse_markdown_file(Path(args.file), drop_comments=args.drop_comments, drop_details=args.drop_details)
         except FileNotFoundError:
             print(f"Error: file not found: {args.file}", file=sys.stderr)
             sys.exit(1)

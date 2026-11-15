@@ -110,6 +110,15 @@ class TableSection(ParsedSection):
 
 
 @dataclass
+class QuoteSection(ParsedSection):
+    children: List[ParsedSection] = field(default_factory=list)
+    kind: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(super().to_dict(), kind=self.kind, children=[child.to_dict() for child in self.children])
+
+
+@dataclass
 class ListItem:
     text: str
     level: int
