@@ -106,3 +106,11 @@ def test_gfm_extended_autolinks_622_to_635():
 def test_angle_email_consumes_both_delimiters():
     nodes = from_text("<foo@bar.example.com>").sections[0].inlines
     assert [(n.kind, n.url) for n in nodes] == [("link", "mailto:foo@bar.example.com")]
+
+
+def test_commonmark_inline_html_626_to_629():
+    for html in ("<!-->", "<!--->", "<?php echo $a; ?>", "<!ELEMENT br EMPTY>", "<![CDATA[>&<]]>"):
+        nodes = from_text("foo " + html + " [after](/url)").sections[0].inlines
+        assert [(n.kind, n.text) for n in nodes] == [
+            ("text", "foo "), ("html", html), ("text", " "), ("link", "after")
+        ]

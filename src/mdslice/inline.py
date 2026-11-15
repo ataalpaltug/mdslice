@@ -83,6 +83,7 @@ _DEFINITION = re.compile(
     r"(?:<((?:\\.|[^<>\n\\])*)>|((?!<)[^ \t\n]+))"
     r"(?:[ \t\n]+(" + _TITLE + r"))?[ \t]*(?=\n|$)"
 )
+_RAW_INLINE = re.compile(r"<!--(?:>|->|.*?-->)|<\?.*?\?>|<!\[CDATA\[.*?\]\]>|<![A-Za-z][^>]*>", re.DOTALL)
 _TAG = re.compile(r"""</?[A-Za-z][\w:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
 _ANGLE_EMAIL = re.compile(
     r"<([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -181,7 +182,12 @@ def _balanced(text: str, start: int, opening: str, closing: str) -> int:
             i = close.end() if close else run.end()
             continue
         if opening == "[" and char == "<":
-            tag = _TAG.match(text, i) or _AUTOLINK.match(text, i) or _ANGLE_EMAIL.match(text, i)
+            tag = (
+                _RAW_INLINE.match(text, i)
+                or _TAG.match(text, i)
+                or _AUTOLINK.match(text, i)
+                or _ANGLE_EMAIL.match(text, i)
+            )
             if tag:
                 i = tag.end()
                 continue
@@ -363,14 +369,14 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
         elif char == "<":
             auto = _AUTOLINK.match(text, i)
             tag = _TAG.match(text, i)
+            raw = _RAW_INLINE.match(text, i)
             email = _ANGLE_EMAIL.match(text, i)
             if email:
                 node, end = Inline("link", email[1], "mailto:" + email[1]), email.end()
             elif auto:
                 node, end = Inline("link", auto[1], auto[1]), auto.end()
-            elif text.startswith("<!--", i) and "-->" in text[i + 4 :]:
-                end = text.index("-->", i + 4) + 3
-                node = Inline("html", text[i:end])
+            elif raw:
+                node, end = Inline("html", raw[0]), raw.end()
             elif tag:
                 end = tag.end()
                 found = html_nodes(tag[0])
