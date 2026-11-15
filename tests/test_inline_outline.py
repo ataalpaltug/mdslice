@@ -87,3 +87,22 @@ def test_commonmark_link_precedence_342_518_525_568():
     assert from_text("[foo`](/uri)`").links() == []
     assert from_text("[foo [bar](/uri)](/other)").links() == [{"text": "bar", "url": "/uri"}]
     assert from_text("[foo](not a link)\n\n[foo]: /ref").links() == [{"text": "foo", "url": "/ref"}]
+
+
+def test_gfm_strikethrough_491_492():
+    nodes = from_text("~~Hi~~ Hello, ~there~ world!").sections[0].inlines
+    assert [n.text for n in nodes if n.kind == "strikethrough"] == ["Hi", "there"]
+    assert all(n.kind != "strikethrough" for n in from_text("~~~no~~~ or ~~no~").sections[0].inlines)
+
+
+def test_gfm_extended_autolinks_622_to_635():
+    doc = from_text("(www.example.org/a_(b)). foo@bar.baz. xmpp:foo@bar.baz/txt/bin")
+    assert [link["url"] for link in doc.links()] == ["http://www.example.org/a_(b)", "mailto:foo@bar.baz",
+                                                      "xmpp:foo@bar.baz/txt"]
+    assert from_text("`www.example.org` and foo@bar.baz_").links() == []
+    assert from_text("[www.example.org](/target)").links() == [{"text": "www.example.org", "url": "/target"}]
+
+
+def test_angle_email_consumes_both_delimiters():
+    nodes = from_text("<foo@bar.example.com>").sections[0].inlines
+    assert [(n.kind, n.url) for n in nodes] == [("link", "mailto:foo@bar.example.com")]

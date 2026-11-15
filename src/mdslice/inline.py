@@ -47,7 +47,6 @@ class _HTMLNodes(HTMLParser):
             if identifier:
                 self.nodes.append(Inline("anchor", identifier))
 
-
     def handle_data(self, data):
         if self.heading_tag:
             self.heading_parts.append(data)
@@ -85,6 +84,10 @@ _DEFINITION = re.compile(
     r"(?:[ \t\n]+(" + _TITLE + r"))?[ \t]*(?=\n|$)"
 )
 _TAG = re.compile(r"""</?[A-Za-z][\w:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
+_ANGLE_EMAIL = re.compile(
+    r"<([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>"
+)
 _AUTOLINK = re.compile(r"<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*)>")
 _DESTINATION = re.compile(
     r"[ \t\n]*(?:<((?:\\.|[^<>\n\\])*)>|((?!<)[^ \t\n]*?))"
@@ -100,11 +103,43 @@ def _entity(match: re.Match) -> str:
         return html5.get(name, match[0])
     number = name[1:-1]
     value = int(number[1:], 16) if number[0] in "xX" else int(number)
-    return chr(value) if 0 < value <= 0x10ffff and not 0xd800 <= value <= 0xdfff else "\ufffd"
+    return chr(value) if 0 < value <= 0x10FFFF and not 0xD800 <= value <= 0xDFFF else "\ufffd"
 
 
 _CODE_RUN = re.compile(r"`+")
-_SPECIAL = re.compile(r"[\\`!\[<*_&\n]")
+_SPECIAL = re.compile(r"[\\`!\[<*_&~\n]")
+_EMAIL = r"[A-Za-z0-9._+-]+@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+"
+_BARE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:https?://|www\.)[^\s<>]+"
+    r"|(?<![A-Za-z0-9._+-])(?:(?:mailto:|xmpp:))?" + _EMAIL,
+    re.I,
+)
+_INLINE_START = re.compile(_BARE.pattern + "|" + _SPECIAL.pattern, re.I)
+
+
+def _bare_link(text: str, match: re.Match) -> Optional[Tuple[Inline, int]]:
+    value = match[0]
+    lower = value.lower()
+    if lower.startswith(("http://", "https://", "www.")):
+        value = re.sub(r"&[a-zA-Z0-9]+;$", "", value).rstrip("?!.,:*_~")
+        extra = max(0, value.count(")") - value.count("("))
+        value = value[: len(value) - min(extra, len(value) - len(value.rstrip(")")))]
+        host = re.split(r"[/#?:]", value.split("://", 1)[-1])[0]
+        labels = host.split(".")
+        if len(labels) < 2 or not all(re.fullmatch(r"[\w-]+", part) for part in labels):
+            return None
+        if any("_" in part for part in labels[-2:]):
+            return None
+        href = "http://" + value if lower.startswith("www.") else value
+    else:
+        if value.endswith(("-", "_")):
+            return None
+        if lower.startswith("xmpp:"):
+            resource = re.match(r"/[A-Za-z0-9@.-]+", text[match.end() :])
+            if resource:
+                value += resource[0].rstrip(".")
+        href = value if lower.startswith(("mailto:", "xmpp:")) else "mailto:" + value
+    return Inline("link", value, quote(href, safe=":/?#[]@!$&'()*+,;=%")), match.start() + len(value)
 
 
 def _label(value: str) -> str:
@@ -112,8 +147,7 @@ def _label(value: str) -> str:
 
 
 def _url(raw: str) -> str:
-    value = re.sub(_ESCAPED.pattern + "|" + _ENTITY.pattern,
-                   lambda m: m[1] if m[1] is not None else _entity(m), raw)
+    value = re.sub(_ESCAPED.pattern + "|" + _ENTITY.pattern, lambda m: m[1] if m[1] is not None else _entity(m), raw)
     return quote(value, safe=":/?#[]@!$&'()*+,;=%")
 
 
@@ -147,7 +181,7 @@ def _balanced(text: str, start: int, opening: str, closing: str) -> int:
             i = close.end() if close else run.end()
             continue
         if opening == "[" and char == "<":
-            tag = _TAG.match(text, i) or _AUTOLINK.match(text, i)
+            tag = _TAG.match(text, i) or _AUTOLINK.match(text, i) or _ANGLE_EMAIL.match(text, i)
             if tag:
                 i = tag.end()
                 continue
@@ -218,7 +252,14 @@ def _emphasis(tokens: List[Union[Inline, _Delimiter]]) -> List[Inline]:
                     opener = result[pos]
                     if not isinstance(opener, _Delimiter) or not opener.open or opener.marker != token.marker:
                         continue
-                    if (opener.close or token.open) and (opener.size + token.size) % 3 == 0 and opener.size % 3:
+                    if token.marker == "~" and opener.size != token.size:
+                        continue
+                    if (
+                        token.marker != "~"
+                        and (opener.close or token.open)
+                        and (opener.size + token.size) % 3 == 0
+                        and opener.size % 3
+                    ):
                         continue
                     break
                 else:
@@ -228,13 +269,14 @@ def _emphasis(tokens: List[Union[Inline, _Delimiter]]) -> List[Inline]:
                 opener.size -= count
                 token.size -= count
                 del result[pos + int(bool(opener.size)) :]
-                result.append(Inline("strong" if count == 2 else "emphasis", visible_text(children), children=children))
+                kind = "strikethrough" if token.marker == "~" else "strong" if count == 2 else "emphasis"
+                result.append(Inline(kind, visible_text(children), children=children))
         if isinstance(token, Inline) or token.size:
             result.append(token)
     return [_literal(token) for token in result]
 
 
-def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inline]:
+def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_links: bool = True) -> List[Inline]:
     if depth > 48:
         return [Inline("text", text)]
     nodes: List[Union[Inline, _Delimiter]] = []
@@ -247,7 +289,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
 
     i = 0
     while i < len(text):
-        special = _SPECIAL.search(text, i)
+        special = (_INLINE_START if bare_links else _SPECIAL).search(text, i)
         if not special:
             plain.append(text[i:])
             break
@@ -257,6 +299,16 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
         char = text[i]
         end = i + 1
         node = None
+        if special.end() > end:
+            bare = _bare_link(text, special)
+            if bare:
+                flush()
+                node, i = bare
+                nodes.append(node)
+            else:
+                plain.append(char)
+                i += 1
+            continue
         if char == "&":
             entity = _ENTITY.match(text, i)
             if entity:
@@ -300,7 +352,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
                 label = text[begin + 1 : close]
                 target = _target(text, close + 1, label, refs)
                 if target:
-                    children = parse_inline(label, refs, depth + 1)
+                    children = parse_inline(label, refs, depth + 1, bare_links=False)
                     nested_link = any(child.kind == "link" for n in children for child in n.walk())
                     if char == "[" and nested_link:
                         plain.append(char)
@@ -311,7 +363,10 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
         elif char == "<":
             auto = _AUTOLINK.match(text, i)
             tag = _TAG.match(text, i)
-            if auto:
+            email = _ANGLE_EMAIL.match(text, i)
+            if email:
+                node, end = Inline("link", email[1], "mailto:" + email[1]), email.end()
+            elif auto:
                 node, end = Inline("link", auto[1], auto[1]), auto.end()
             elif text.startswith("<!--", i) and "-->" in text[i + 4 :]:
                 end = text.index("-->", i + 4) + 3
@@ -320,10 +375,11 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
                 end = tag.end()
                 found = html_nodes(tag[0])
                 node = found[0] if found else Inline("html", tag[0])
-        elif char in "*_":
+        elif char in "*_~":
             while end < len(text) and text[end] == char:
                 end += 1
-            node = _delimiter(text, i, end)
+            if char != "~" or end - i <= 2:
+                node = _delimiter(text, i, end)
         if node is None:
             plain.append(text[i:end])
         else:
