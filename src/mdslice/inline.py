@@ -6,7 +6,7 @@ import re
 import string
 import unicodedata
 from dataclasses import dataclass, field
-from html import unescape
+from html.entities import html5
 from html.parser import HTMLParser
 from typing import Iterator, List, Mapping, Optional, Tuple, Union
 
@@ -84,8 +84,24 @@ _TAG = re.compile(r"""</?[A-Za-z][\w:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/
 _AUTOLINK = re.compile(r"<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*)>")
 _DESTINATION = re.compile(r"""^\s*(?:<([^>\n]*)>|(\S*?))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$""")
 _ESCAPED = re.compile(r"\\([" + re.escape(string.punctuation) + r"])")
+_ENTITY = re.compile(r"&(?:#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6})|[A-Za-z][A-Za-z0-9]+);")
+
+
+def _entity(match: re.Match) -> str:
+    name = match[0][1:]
+    if not name.startswith("#"):
+        return html5.get(name, match[0])
+    number = name[1:-1]
+    value = int(number[1:], 16) if number[0] in "xX" else int(number)
+    return chr(value) if 0 < value <= 0x10ffff and not 0xd800 <= value <= 0xdfff else "\ufffd"
+
+
+def _unescape(text: str) -> str:
+    return _ENTITY.sub(_entity, text)
+
+
 _CODE_RUN = re.compile(r"`+")
-_SPECIAL = re.compile(r"[\\`!\[<*_]")
+_SPECIAL = re.compile(r"[\\`!\[<*_&\n]")
 
 
 def _label(value: str) -> str:
@@ -95,7 +111,7 @@ def _label(value: str) -> str:
 def reference_definition(text: str) -> Optional[Tuple[str, str]]:
     match = _DEFINITION.fullmatch(text)
     if match:
-        return _label(match[1]), unescape(_ESCAPED.sub(r"\1", match[2] or match[3] or ""))
+        return _label(match[1]), _unescape(_ESCAPED.sub(r"\1", match[2] or match[3] or ""))
     return None
 
 
@@ -122,7 +138,7 @@ def _target(text: str, pos: int, label: str, refs: Mapping[str, str]) -> Optiona
         end = _balanced(text, pos, "(", ")")
         match = _DESTINATION.fullmatch(text[pos + 1 : end]) if end >= 0 else None
         if match:
-            return unescape(_ESCAPED.sub(r"\1", match[1] or match[2] or "")), end + 1
+            return _unescape(_ESCAPED.sub(r"\1", match[1] or match[2] or "")), end + 1
         return None
     if text.startswith("[", pos):
         end = _balanced(text, pos, "[", "]")
@@ -149,8 +165,8 @@ class _Delimiter:
 def _delimiter(text: str, start: int, end: int) -> _Delimiter:
     before = text[start - 1] if start else " "
     after = text[end] if end < len(text) else " "
-    before_punct = before in string.punctuation or unicodedata.category(before).startswith("P")
-    after_punct = after in string.punctuation or unicodedata.category(after).startswith("P")
+    before_punct = before in string.punctuation or unicodedata.category(before)[0] in "PS"
+    after_punct = after in string.punctuation or unicodedata.category(after)[0] in "PS"
     left = not after.isspace() and (not after_punct or before.isspace() or before_punct)
     right = not before.isspace() and (not before_punct or after.isspace() or after_punct)
     underscore = text[start] == "_"
@@ -199,7 +215,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
 
     def flush() -> None:
         if plain:
-            nodes.append(Inline("text", unescape("".join(plain))))
+            nodes.append(Inline("text", "".join(plain)))
             plain.clear()
 
     i = 0
@@ -214,11 +230,32 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
         char = text[i]
         end = i + 1
         node = None
+        if char == "&":
+            entity = _ENTITY.match(text, i)
+            if entity:
+                plain.append(_entity(entity))
+                i = entity.end()
+                continue
         if char == "\\" and end < len(text) and text[end] in string.punctuation:
             plain.append(text[end])
             i += 2
             continue
-        if char == "`":
+        if char == "\n" or text.startswith("\\\n", i):
+            escaped = char == "\\"
+            if escaped:
+                end += 1
+            chunk = "".join(plain)
+            hard = escaped or chunk.endswith("  ")
+            plain[:] = [chunk.rstrip(" \t")] if chunk.rstrip(" \t") else []
+            while end < len(text) and text[end] in " \t":
+                end += 1
+            if hard:
+                node = Inline("hardbreak", "\n")
+            else:
+                plain.append("\n")
+                i = end
+                continue
+        elif char == "`":
             run = _CODE_RUN.match(text, i)
             assert run
             end = run.end()

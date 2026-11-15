@@ -59,3 +59,18 @@ def test_raw_html_heading_anchor_matches_github_rendered_awesome_readme():
     assert (raw.heading.depth, raw.heading.start_line, raw.heading.end_line) == (2, 2, 6)
     assert doc.sections[0].type.name == "HTML"
     assert not from_text("~~~\n<h1>literal</h1>\n~~~\n\n<!-- <h2>hidden</h2> -->").heading_tree()
+
+
+def test_commonmark_hard_breaks_16_633_to_639():
+    for separator in ("\\\n", "  \n"):
+        nodes = from_text("*foo" + separator + "   bar*").sections[0].inlines[0].children
+        assert [(node.kind, node.text) for node in nodes] == [
+            ("text", "foo"), ("hardbreak", "\n"), ("text", "bar")
+        ]
+    assert from_text("foo  ").sections[0].inlines[0].text == "foo"
+
+
+def test_commonmark_entities_and_unicode_delimiters_28_29_354():
+    nodes = from_text(r"&copy &copy; \&copy; &#87654321; *£*bravo. *€*charlie.").sections[0].inlines
+    assert all(node.kind == "text" for node in nodes)
+    assert "".join(n.text for n in nodes) == "&copy © &copy; &#87654321; *£*bravo. *€*charlie."

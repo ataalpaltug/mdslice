@@ -86,7 +86,7 @@ class ParsedSection:
             return []
         if self.meta.get("reference_definition"):
             return []
-        return parse_inline(self.content, self._references)
+        return parse_inline(self.content.strip(" \t"), self._references)
 
     def __post_init__(self) -> None:
         # Callers may still pass meta=None explicitly; normalise to a dict so
