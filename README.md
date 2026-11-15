@@ -152,7 +152,7 @@ The parser preserves HTML blocks and comments by default. Pass `drop_comments=Tr
 
 `heading_tree()` returns top-level heading nodes. Each node has its heading, anchor, directly owned sections, and child headings. Content preceding the first heading remains accessible through `doc.sections`. Anchors use lowercase heading text, retain Unicode letters, replace spaces with hyphens and disambiguate duplicate anchors with numeric suffixes.
 
-`section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. Kinds include `text`, `link`, `image`, `code`, `emphasis`, `strong`, `anchor`, and `html`. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use a single-line definition elsewhere in the document. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
+`section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. Kinds include `text`, `link`, `image`, `code`, `emphasis`, `strong`, `anchor`, and `html`. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use definitions elsewhere in the document, including labels, destinations and titles that span lines. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
 
 ## Command Line
 

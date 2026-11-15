@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 from typing import Iterable, List, NamedTuple, Sequence, Tuple
 
 from . import constants as syntax
-from .inline import parse_inline, reference_definition
+from .inline import parse_inline, reference_definitions
 from .models import (
     ListItem,
     ListSection,
@@ -233,7 +233,18 @@ class _BlockParser:
             i += 1
             if _blank(text):
                 continue
-            definition = reference_definition(text)
+            if re.match(r"^ {0,3}\[", text):
+                end = i
+                while end < len(lines) and not _blank(lines[end].text):
+                    end += 1
+                for label, url, count in reference_definitions(_raw(lines[start:end])):
+                    self.references.setdefault(label, url)
+                    sections.append(_section(SectionType.PARAGRAPH, lines[start:start + count],
+                                             meta={"reference_definition": True}))
+                    start += count
+                if start > i - 1:
+                    i = start
+                    continue
             heading = syntax.ATX.match(text)
             fence = syntax.FENCE.match(text)
             if heading:
@@ -275,10 +286,6 @@ class _BlockParser:
             elif _DECLARATIONS.match(text) or syntax.HTML_BLOCK.match(text) or syntax.COMPLETE_TAG.fullmatch(text):
                 i, details = _html_end(lines, start)
                 section = _section(SectionType.HTML, lines[start:i], meta={"tag": "details"} if details else {})
-            elif definition:
-                label, url = definition
-                self.references.setdefault(label, url)
-                section = _section(SectionType.PARAGRAPH, lines[start:i], meta={"reference_definition": True})
             elif _table_header(lines, start):
                 headers = _cells(text)
                 align = []

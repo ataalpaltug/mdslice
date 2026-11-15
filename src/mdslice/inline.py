@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from html.entities import html5
 from html.parser import HTMLParser
 from typing import Iterator, List, Mapping, Optional, Tuple, Union
+from urllib.parse import quote
 
 
 @dataclass
@@ -77,12 +78,18 @@ def html_headings(source: str) -> List[Tuple[int, str, int, int]]:
     return _html_fragment(source).headings
 
 
+_TITLE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"""
 _DEFINITION = re.compile(
-    r"""^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$"""
+    r" {0,3}\[((?:\\.|[^\[\]\\]){1,999})\]:[ \t]*(?:\n[ \t]*)?"
+    r"(?:<((?:\\.|[^<>\n\\])*)>|((?!<)[^ \t\n]+))"
+    r"(?:[ \t\n]+(" + _TITLE + r"))?[ \t]*(?=\n|$)"
 )
 _TAG = re.compile(r"""</?[A-Za-z][\w:-]*(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?\s*/?>""")
 _AUTOLINK = re.compile(r"<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*)>")
-_DESTINATION = re.compile(r"""^\s*(?:<([^>\n]*)>|(\S*?))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$""")
+_DESTINATION = re.compile(
+    r"[ \t\n]*(?:<((?:\\.|[^<>\n\\])*)>|((?!<)[^ \t\n]*?))"
+    r"(?:[ \t\n]+(" + _TITLE + r"))?[ \t\n]*"
+)
 _ESCAPED = re.compile(r"\\([" + re.escape(string.punctuation) + r"])")
 _ENTITY = re.compile(r"&(?:#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6})|[A-Za-z][A-Za-z0-9]+);")
 
@@ -96,10 +103,6 @@ def _entity(match: re.Match) -> str:
     return chr(value) if 0 < value <= 0x10ffff and not 0xd800 <= value <= 0xdfff else "\ufffd"
 
 
-def _unescape(text: str) -> str:
-    return _ENTITY.sub(_entity, text)
-
-
 _CODE_RUN = re.compile(r"`+")
 _SPECIAL = re.compile(r"[\\`!\[<*_&\n]")
 
@@ -108,11 +111,25 @@ def _label(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
-def reference_definition(text: str) -> Optional[Tuple[str, str]]:
-    match = _DEFINITION.fullmatch(text)
-    if match:
-        return _label(match[1]), _unescape(_ESCAPED.sub(r"\1", match[2] or match[3] or ""))
-    return None
+def _url(raw: str) -> str:
+    value = re.sub(_ESCAPED.pattern + "|" + _ENTITY.pattern,
+                   lambda m: m[1] if m[1] is not None else _entity(m), raw)
+    return quote(value, safe=":/?#[]@!$&'()*+,;=%")
+
+
+def reference_definitions(text: str) -> Iterator[Tuple[str, str, int]]:
+    pos = 0
+    while True:
+        match = _DEFINITION.match(text, pos)
+        if not match or not _label(match[1]):
+            return
+        raw = match[2] if match[2] is not None else match[3]
+        if match[3] and _balanced("(" + raw + ")", 0, "(", ")") != len(raw) + 1:
+            return
+        yield _label(match[1]), _url(raw), match[0].count("\n") + 1
+        pos = match.end() + 1
+        if pos >= len(text):
+            return
 
 
 def _balanced(text: str, start: int, opening: str, closing: str) -> int:
@@ -123,6 +140,17 @@ def _balanced(text: str, start: int, opening: str, closing: str) -> int:
         if char == "\\":
             i += 2
             continue
+        if opening == "[" and char == "`":
+            run = _CODE_RUN.match(text, i)
+            assert run
+            close = next((m for m in _CODE_RUN.finditer(text, run.end()) if m[0] == run[0]), None)
+            i = close.end() if close else run.end()
+            continue
+        if opening == "[" and char == "<":
+            tag = _TAG.match(text, i) or _AUTOLINK.match(text, i)
+            if tag:
+                i = tag.end()
+                continue
         if char == opening:
             depth += 1
         elif char == closing:
@@ -138,8 +166,7 @@ def _target(text: str, pos: int, label: str, refs: Mapping[str, str]) -> Optiona
         end = _balanced(text, pos, "(", ")")
         match = _DESTINATION.fullmatch(text[pos + 1 : end]) if end >= 0 else None
         if match:
-            return _unescape(_ESCAPED.sub(r"\1", match[1] or match[2] or "")), end + 1
-        return None
+            return _url(match[1] or match[2] or ""), end + 1
     if text.startswith("[", pos):
         end = _balanced(text, pos, "[", "]")
         if end < 0:
@@ -273,8 +300,13 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0) -> List[Inl
                 label = text[begin + 1 : close]
                 target = _target(text, close + 1, label, refs)
                 if target:
-                    url, end = target
                     children = parse_inline(label, refs, depth + 1)
+                    nested_link = any(child.kind == "link" for n in children for child in n.walk())
+                    if char == "[" and nested_link:
+                        plain.append(char)
+                        i += 1
+                        continue
+                    url, end = target
                     node = Inline("link" if char == "[" else "image", visible_text(children), url, children)
         elif char == "<":
             auto = _AUTOLINK.match(text, i)

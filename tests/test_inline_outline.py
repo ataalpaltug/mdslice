@@ -74,3 +74,16 @@ def test_commonmark_entities_and_unicode_delimiters_28_29_354():
     nodes = from_text(r"&copy &copy; \&copy; &#87654321; *£*bravo. *€*charlie.").sections[0].inlines
     assert all(node.kind == "text" for node in nodes)
     assert "".join(n.text for n in nodes) == "&copy © &copy; &#87654321; *£*bravo. *€*charlie."
+
+
+def test_commonmark_reference_definitions_193_198_541():
+    doc = from_text("[foo]:\n/url\n\n[Foo\n  bar]: <a b>\n  'title'\n\n[foo] [Baz][Foo bar]")
+    assert doc.links() == [{"text": "foo", "url": "/url"}, {"text": "Baz", "url": "a%20b"}]
+    assert [(s.start_line, s.end_line) for s in doc.sections[:2]] == [(1, 2), (4, 6)]
+
+
+def test_commonmark_link_precedence_342_518_525_568():
+    assert from_text("[not a `link](/foo`)").links() == []
+    assert from_text("[foo`](/uri)`").links() == []
+    assert from_text("[foo [bar](/uri)](/other)").links() == [{"text": "bar", "url": "/uri"}]
+    assert from_text("[foo](not a link)\n\n[foo]: /ref").links() == [{"text": "foo", "url": "/ref"}]
