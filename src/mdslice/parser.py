@@ -88,6 +88,11 @@ def _interrupt(text: str) -> bool:
     )
 
 
+def _starts_block(text: str) -> bool:
+    """A line that starts a block outside an open paragraph ends lazy container continuation."""
+    return _interrupt(text) or bool(syntax.ITEM.match(text))
+
+
 def _section(kind: SectionType, lines: Sequence[_Line], **kwargs) -> ParsedSection:
     content = kwargs.pop("content", _raw(lines))
     return ParsedSection(kind, content, start_line=lines[0].number, end_line=lines[-1].number, **kwargs)
@@ -167,7 +172,7 @@ class _BlockParser:
                     else:
                         break
                 lazy = not _interrupt(leaf) and not syntax.INDENTED.match(leaf)
-            elif lazy and not _interrupt(lines[i].text):
+            elif lazy and not _starts_block(lines[i].text):
                 text = lines[i].text
             else:
                 break

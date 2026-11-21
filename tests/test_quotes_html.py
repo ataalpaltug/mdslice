@@ -38,3 +38,10 @@ def test_comment_inside_quote_is_removed_from_children_and_parent():
     quote = from_text("> <!-- private -->\n> public", drop_comments=True).sections[0]
     assert quote.content == "> public"
     assert [child.content for child in quote.children] == ["public"]
+
+
+@pytest.mark.parametrize("marker", ["3. Step three", "-", "1."])
+def test_list_start_after_quote_is_not_lazy_continuation(marker):
+    quote, listing = from_text(f"> [!NOTE]\n> Something\n{marker}\n")
+    assert (quote.type, quote.end_line) == (SectionType.QUOTE, 2)
+    assert (listing.type, listing.start_line) == (SectionType.LIST, 3)
