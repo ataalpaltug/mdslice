@@ -11,6 +11,7 @@ from .models import (
     QuoteSection,
     SectionType,
     TableSection,
+    WalkEntry,
     WarningType,
 )
 from .parser import parse_lines
@@ -38,5 +39,6 @@ __all__ = [
     "QuoteSection",
     "ParseWarning",
     "WarningType",
+    "WalkEntry",
     "__version__",
 ]

@@ -162,15 +162,29 @@ class ListItem:
     ordered: bool
     _blocks: List[ParsedSection] = field(default_factory=list, repr=False, compare=False)
 
+    @property
+    def blocks(self) -> List[ParsedSection]:
+        return self._blocks
+
+    def task(self) -> Optional[dict[str, Any]]:
+        if self.blocks and self.blocks[0].type != SectionType.PARAGRAPH:
+            return None
+        match = re.match(r"^\[([ xX])\](?:\s+|$)(.*)", self.text, re.DOTALL)
+        return {"checked": match[1].lower() == "x", "text": match[2].strip()} if match else None
+
 
 @dataclass
 class ListSection(ParsedSection):
     items: List[ListItem] = field(default_factory=list)
 
     @property
+    def direct_items(self) -> List[ListItem]:
+        return [item for item in self.items if item.level == self.items[0].level]
+
+    @property
     def inlines(self) -> List[Inline]:
         nodes = []
-        for item in self.items:
+        for item in self.direct_items:
             if item._blocks:
                 nodes.extend(node for block in item._blocks for node in block.inlines)
             else:
@@ -179,6 +193,27 @@ class ListSection(ParsedSection):
 
     def to_dict(self) -> dict[str, Any]:
         return dict(super().to_dict(), items=[dict(text=i.text, ordered=i.ordered, level=i.level) for i in self.items])
+
+
+@dataclass
+class WalkEntry:
+    node: Union[ParsedSection, ListItem]
+    parent: Optional[Union[ParsedSection, ListItem]]
+
+    def descendants(self) -> Iterator[WalkEntry]:
+        children: Union[List[ListItem], List[ParsedSection]]
+        if isinstance(self.node, ListSection):
+            children = self.node.direct_items
+        elif isinstance(self.node, ListItem):
+            children = self.node.blocks
+        elif isinstance(self.node, QuoteSection):
+            children = self.node.children
+        else:
+            return
+        for child in children:
+            entry = WalkEntry(child, self.node)
+            yield entry
+            yield from entry.descendants()
 
 
 class MarkdownDocument:
@@ -286,7 +321,17 @@ class MarkdownDocument:
     def __repr__(self) -> str:
         return f"MarkdownDocument({len(self.sections)} sections)"
 
-    def of_type(self, sec_type: SectionType) -> List[ParsedSection]:
+    def walk(self, *, recursive: bool = True) -> Iterator[WalkEntry]:
+        """Visit containers before their contents, in source order."""
+        for section in self.sections:
+            entry = WalkEntry(section, None)
+            yield entry
+            if recursive:
+                yield from entry.descendants()
+
+    def of_type(self, sec_type: SectionType, *, recursive: bool = False) -> List[ParsedSection]:
+        if recursive:
+            return [e.node for e in self.walk() if isinstance(e.node, ParsedSection) and e.node.type == sec_type]
         return [sec for sec in self.sections if sec.type == sec_type]
 
     def search(
@@ -418,15 +463,13 @@ class MarkdownDocument:
 
     def tasks(self) -> List[dict[str, Any]]:
         result: List[dict[str, Any]] = []
-        for sec in self.sections:
-            if isinstance(sec, ListSection):
-                for item in sec.items:
-                    if item._blocks and item._blocks[0].type != SectionType.PARAGRAPH:
-                        continue
-                    task = re.match(r"^\[([ xX])\](?:\s+|$)(.*)", item.text, re.DOTALL)
-                    if task:
-                        result.append({"checked": task[1].lower() == "x", "text": task[2].strip()})
-            elif sec.type == SectionType.LIST:
+        for entry in self.walk():
+            sec = entry.node
+            if isinstance(sec, ListItem):
+                task = sec.task()
+                if task:
+                    result.append(task)
+            elif sec.type == SectionType.LIST and not isinstance(sec, ListSection):
                 for m in _TASK_ITEM_RE.finditer(sec.content):
                     result.append({
                         "checked": m.group(1).lower() == "x",

@@ -209,12 +209,12 @@ class _BlockParser:
             blocks = self.blocks(body)
             own_blocks = [block for block in blocks if not isinstance(block, ListSection)]
             text = "\n\n".join(block.content for block in own_blocks)
-            items.append(ListItem(text, 0, marker in ".)", own_blocks))
+            items.append(ListItem(text, 0, marker in ".)", blocks))
             for block in blocks:
                 if isinstance(block, ListSection):
-                    items.extend(
-                        ListItem(child.text, child.level + 1, child.ordered, child._blocks) for child in block.items
-                    )
+                    for child in block.items:
+                        child.level += 1
+                    items.extend(block.items)
         end = i
         while end > start + 1 and _blank(lines[end - 1].text):
             end -= 1

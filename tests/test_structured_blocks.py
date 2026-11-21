@@ -54,3 +54,19 @@ def test_code_bodies_info_and_raw_source():
     assert fenced.content == source and fenced.meta == {"lang": "python"}
     assert (indented.body, indented.language, indented.info) == ("one\n\ttwo", None, "")
     assert unclosed.to_dict()["body"] == "last"
+
+
+def test_walk_preserves_parentage_and_source_order_inside_quote():
+    from mdslice import SectionType
+
+    doc = from_text("> - [ ] first [a](a)\n>   - [x] child [b](b)\n>\n>   after [c](c)")
+    entries = list(doc.walk())
+    quote, listing, first, para, nested, child, child_para, after = [e.node for e in entries]
+    assert [e.parent for e in entries] == [None, quote, listing, first, first, nested, child, first]
+    assert listing.items == [first, child]
+    assert [entry.node for entry in doc.walk(recursive=False)] == [quote]
+    assert doc.of_type(SectionType.LIST) == []
+    assert doc.of_type(SectionType.LIST, recursive=True) == [listing, nested]
+    assert [x["checked"] for x in doc.tasks()] == [False, True]
+    assert [x["url"] for x in doc.links()] == ["a", "b", "c"]
+    assert [p.content for p in [para, child_para, after]][-1] == "after [c](c)"
