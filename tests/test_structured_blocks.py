@@ -42,3 +42,15 @@ def test_gfm_nested_tasks_280():
 def test_commonmark_315_gfm_295_empty_item_keeps_following_sibling():
     listing, = from_text("* a\n*\n\n* c")
     assert [item.text for item in listing.items] == ["a", "", "c"]
+
+
+def test_code_bodies_info_and_raw_source():
+    from mdslice import CodeSection
+
+    source = '  ~~~python title="example"\n    code\n\n  ~~~'
+    fenced, indented, unclosed = from_text(source + "\n\n\tone\n    \ttwo\n\n~~~\nlast")
+    assert isinstance(fenced, CodeSection)
+    assert (fenced.body, fenced.language, fenced.info) == ("  code\n", "python", 'python title="example"')
+    assert fenced.content == source and fenced.meta == {"lang": "python"}
+    assert (indented.body, indented.language, indented.info) == ("one\n\ttwo", None, "")
+    assert unclosed.to_dict()["body"] == "last"

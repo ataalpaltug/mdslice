@@ -7,6 +7,7 @@ from typing import Iterable, List, NamedTuple, Sequence, Tuple
 from . import constants as syntax
 from .inline import parse_inline, reference_definitions
 from .models import (
+    CodeSection,
     ListItem,
     ListSection,
     MarkdownDocument,
@@ -259,14 +260,19 @@ class _BlockParser:
                 close = re.compile(r"^ {0,3}" + marker[0] + "{" + str(len(marker)) + r",}[ \t]*$")
                 while i < len(lines) and not close.fullmatch(lines[i].text):
                     i += 1
+                indent = len(text) - len(text.lstrip(" "))
+                body = "\n".join(re.sub(r"^ {0," + str(indent) + "}", "", line.text) for line in lines[start + 1:i])
                 if i < len(lines):
                     i += 1
                 else:
                     self.doc.warnings.append(
                         ParseWarning(WarningType.UNCLOSED_FENCE, "Missing end of Code Block", lines[start].number)
                     )
-                section = _section(
-                    SectionType.CODE, lines[start:i], meta={"lang": info.split()[0]} if info.strip() else {}
+                language = info.split()[0] if info.strip() else None
+                section = CodeSection(
+                    SectionType.CODE, _raw(lines[start:i]), meta={"lang": language} if language else {},
+                    start_line=lines[start].number, end_line=lines[i - 1].number,
+                    body=body, info=info.strip(), language=language,
                 )
             elif syntax.INDENTED.match(text):
                 while i < len(lines) and (_blank(lines[i].text) or syntax.INDENTED.match(lines[i].text)):
@@ -274,7 +280,11 @@ class _BlockParser:
                 end = i
                 while end > start + 1 and _blank(lines[end - 1].text):
                     end -= 1
-                section = _section(SectionType.CODE, lines[start:end])
+                section = CodeSection(
+                    SectionType.CODE, _raw(lines[start:end]), start_line=lines[start].number,
+                    end_line=lines[end - 1].number,
+                    body="\n".join(syntax.INDENTED.sub("", line.text, count=1) for line in lines[start:end]),
+                )
             elif syntax.BREAK.match(text):
                 section = _section(SectionType.THEMATIC_BREAK, lines[start:i])
             elif syntax.QUOTE.match(text):

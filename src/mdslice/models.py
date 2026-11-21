@@ -116,6 +116,16 @@ class ParsedSection:
 
 
 @dataclass
+class CodeSection(ParsedSection):
+    body: str = ""
+    info: str = ""
+    language: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(super().to_dict(), body=self.body, info=self.info, language=self.language)
+
+
+@dataclass
 class TableSection(ParsedSection):
     headers: List[str] = field(default_factory=list)
     rows: List[List[str]] = field(default_factory=list)

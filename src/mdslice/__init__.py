@@ -1,6 +1,7 @@
 from .inline import Inline
 from .main import check_path, from_text, main, parse_markdown_file
 from .models import (
+    CodeSection,
     HeadingNode,
     ListItem,
     ListSection,
@@ -33,6 +34,7 @@ __all__ = [
     "TableSection",
     "Inline",
     "HeadingNode",
+    "CodeSection",
     "QuoteSection",
     "ParseWarning",
     "WarningType",
