@@ -25,7 +25,7 @@ def parse_markdown_file(
     :rtype: MarkdownDocument
     """
     file_path = check_path(file_path)
-    with open(file_path, "r", encoding="utf-8") as fid:
+    with open(file_path, "r", encoding="utf-8", newline="") as fid:
         md_doc = parse_lines(fid, drop_comments=drop_comments, drop_details=drop_details)
     md_doc.add_path(file_path)
     return md_doc
@@ -59,7 +59,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "file",
         help="Path to a Markdown file, or '-' to read from standard input.",
     )
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--section", metavar="ANCHOR", help="Write the original Markdown for this heading anchor.")
+    output.add_argument(
         "--json",
         action="store_true",
         help="Emit the parsed document as JSON instead of one section per line.",
@@ -75,10 +77,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> None:
-    args = _build_arg_parser().parse_args(argv)
+    parser = _build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.section is not None and (args.drop_comments or args.drop_details):
+        parser.error("--section emits original source and cannot be combined with HTML filters")
 
     if args.file == "-":
-        doc = parse_lines(sys.stdin, drop_comments=args.drop_comments, drop_details=args.drop_details)
+        if args.section is not None and hasattr(sys.stdin, "buffer"):
+            doc = from_text(sys.stdin.buffer.read().decode("utf-8"))
+        else:
+            doc = parse_lines(sys.stdin, drop_comments=args.drop_comments, drop_details=args.drop_details)
     else:
         try:
             doc = parse_markdown_file(Path(args.file), drop_comments=args.drop_comments, drop_details=args.drop_details)
@@ -89,7 +97,15 @@ def main(argv: Optional[List[str]] = None) -> None:
             print(f"Error: not a file: {args.file}", file=sys.stderr)
             sys.exit(1)
 
-    if args.json:
+    if args.section is not None:
+        source = doc.section_source(args.section)
+        if source is None:
+            parser.exit(1, f"Error: unknown heading anchor: {args.section}\n")
+        if hasattr(sys.stdout, "buffer"):
+            sys.stdout.buffer.write(source.encode("utf-8"))
+        else:
+            sys.stdout.write(source)
+    elif args.json:
         print(doc.to_json())
     else:
         for sec in doc.sections:

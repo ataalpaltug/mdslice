@@ -29,15 +29,15 @@ class _HTMLNodes(HTMLParser):
     def __init__(self):
         super().__init__()
         self.nodes: List[Inline] = []
-        self.headings: List[Tuple[int, str, int, int]] = []
+        self.headings: List[Tuple[int, str, int, int, int]] = []
         self.heading_tag = ""
-        self.heading_start = 0
+        self.heading_start = (0, 0)
         self.heading_parts: List[str] = []
 
     def handle_starttag(self, tag, attrs):
         if re.fullmatch(r"h[1-6]", tag):
             self.heading_tag = tag
-            self.heading_start = self.getpos()[0]
+            self.heading_start = self.getpos()
             self.heading_parts.clear()
         attributes = dict(attrs)
         if tag == "img" and attributes.get("src"):
@@ -54,7 +54,7 @@ class _HTMLNodes(HTMLParser):
     def handle_endtag(self, tag):
         if self.heading_tag == tag:
             title = "".join(self.heading_parts).strip()
-            self.headings.append((int(tag[1]), title, self.heading_start, self.getpos()[0]))
+            self.headings.append((int(tag[1]), title, *self.heading_start, self.getpos()[0]))
             self.heading_tag = ""
 
 
@@ -73,7 +73,7 @@ def html_nodes(source: str) -> List[Inline]:
     return _html_fragment(source).nodes
 
 
-def html_headings(source: str) -> List[Tuple[int, str, int, int]]:
+def html_headings(source: str) -> List[Tuple[int, str, int, int, int]]:
     return _html_fragment(source).headings
 
 

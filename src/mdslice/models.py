@@ -76,6 +76,7 @@ class ParsedSection:
     start_line: Optional[int] = None
     end_line: Optional[int] = None
 
+    _heading_offset: int = field(default=0, init=False, repr=False, compare=False)
     _references: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     @property
@@ -196,6 +197,7 @@ class MarkdownDocument:
         else:
             self.sections = sections
         self.warnings = []
+        self._source_lines: Optional[List[str]] = None
 
     def add_section(self, section: ParsedSection) -> None:
         if not isinstance(section, ParsedSection):
@@ -433,6 +435,38 @@ class MarkdownDocument:
             for inline in section.inlines:
                 yield from (child for child in inline.walk() if child.kind == kind)
 
+    def heading_by_anchor(self, anchor: str) -> Optional[HeadingNode]:
+        for root in self.heading_tree():
+            for node in root.walk():
+                if node.anchor == anchor:
+                    return node
+        return None
+
+    def section_source(self, anchor: str) -> Optional[str]:
+        """Return original Markdown through the next peer heading, including intervening whitespace."""
+        lines = self._source_lines
+        if lines is None:
+            raise ValueError("Original source is only available on a parsed document")
+        heading = None
+        for root in self.heading_tree():
+            for node in root.walk():
+                if heading is None:
+                    if node.anchor == anchor:
+                        heading = node.heading
+                elif node.heading.depth <= heading.depth:
+                    return self._source_between(heading, node.heading)
+        return self._source_between(heading, None) if heading else None
+
+    def _source_between(self, first: ParsedSection, stop: Optional[ParsedSection]) -> str:
+        lines = self._source_lines
+        assert lines is not None and first.start_line is not None
+        start = first.start_line - 1
+        end = stop.start_line - 1 if stop and stop.start_line else len(lines)
+        piece = "".join(lines[start:end])
+        if stop:
+            piece += lines[end][:stop._heading_offset]
+        return piece[first._heading_offset:]
+
     def _outline_entries(self) -> Iterator[tuple[ParsedSection, Optional[str]]]:
         for section in self.sections:
             if section.is_header():
@@ -440,13 +474,16 @@ class MarkdownDocument:
                 continue
             yield section, None
             if section.type == SectionType.HTML:
-                for depth, title, first, last in html_headings(section.content):
+                for depth, title, first, column, last in html_headings(section.content):
                     start = section.start_line
                     heading = ParsedSection(
                         SectionType.HEADER, title, depth,
                         start_line=start + first - 1 if start is not None else None,
                         end_line=start + last - 1 if start is not None else None,
                     )
+                    if self._source_lines and heading.start_line:
+                        prefix = self._source_lines[heading.start_line - 1][:column]
+                        heading._heading_offset = column if prefix.strip() else 0
                     yield heading, title
 
     def heading_tree(self) -> List[HeadingNode]:
@@ -481,3 +518,8 @@ class HeadingNode:
     anchor: str
     sections: List[ParsedSection] = field(default_factory=list)
     children: List[HeadingNode] = field(default_factory=list)
+
+    def walk(self) -> Iterator[HeadingNode]:
+        yield self
+        for child in self.children:
+            yield from child.walk()

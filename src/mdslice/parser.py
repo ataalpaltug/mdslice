@@ -338,8 +338,13 @@ class _BlockParser:
 
 def parse_lines(lines: Iterable[str], *, drop_comments: bool = False, drop_details: bool = False) -> MarkdownDocument:
     """Parse one logical line per item with optional line endings and inclusive source ranges."""
-    source = [_Line(i, text.rstrip("\r\n")) for i, text in enumerate(lines, 1)]
+    originals = list(lines)
+    for i in range(len(originals) - 1):
+        if not originals[i].endswith(("\r", "\n")):
+            originals[i] += "\n"
+    source = [_Line(i, text.rstrip("\r\n")) for i, text in enumerate(originals, 1)]
     doc = MarkdownDocument()
+    doc._source_lines = originals
     if source and source[0].text == "---":
         close = next((i for i in range(1, len(source)) if source[i].text.strip() == "---"), None)
         metadata = next((line.text for line in source[1:close] if line.text.strip()
