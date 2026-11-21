@@ -154,6 +154,42 @@ The parser preserves HTML blocks and comments by default. Pass `drop_comments=Tr
 
 `section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. Kinds include `text`, `link`, `image`, `code`, `emphasis`, `strong`, `strikethrough`, `hardbreak`, `anchor`, and `html`. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use definitions elsewhere in the document, including labels, destinations and titles that span lines. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
 
+### Extracting the original Markdown for a heading
+
+`doc.heading_by_anchor("input-1")` returns the matching heading node. `doc.section_source("input-1")` returns its original Markdown through the start of the next heading of equal or lesser depth, including intervening whitespace. Both return `None` for an unknown anchor. Exact slicing uses the original parsed document, including any HTML hidden by parse filters. File and text inputs retain line endings and the final newline. For stripped line iterators, mdslice inserts a newline between adjacent items.
+
+### Traversing and locating content
+
+`doc.walk()` yields entries with `node` and `parent` in source order, visiting each container before its contents. Nodes can be sections or list items. Use `walk(recursive=False)` for top-level entries. `of_type(kind)` keeps its top-level behavior, and `of_type(kind, recursive=True)` includes nested sections. A list exposes flattened `items` and immediate `direct_items`. Each item exposes its `blocks` in document order.
+
+`located_links()`, `located_tasks()`, and `located_items()` yield parsed occurrences with a source span and owning outline anchor (`None` before the first heading). Lines and columns are one-based; the end column is exclusive. Columns count Unicode characters, so a tab occupies one source column. Link spans cover the link syntax, task spans cover the three-character checkbox, and item spans extend from the list marker through the item's last content line.
+
+```python
+from mdslice import from_text
+
+doc = from_text("# Inputs\n\n> - [ ] Check [reset](pins.md#reset)")
+link = next(doc.located_links())
+print(link.heading, link.span.start_line, link.span.start_column)  # inputs 3 15
+```
+
+### Checking local links
+
+```python
+from pathlib import Path
+from mdslice import LinkStatus, parse_markdown_file
+
+doc = parse_markdown_file(Path("requirements/inputs.md"))
+for result in doc.resolve_local_links(root=Path(".")):
+    if result.status != LinkStatus.OK:
+        print(result.link.span.start_line, result.link.url, result.status.value)
+```
+
+Resolution runs only when requested. Relative paths use the source file's directory or an explicit `base_dir`. Leading-slash paths use the supplied `root`. Same-document fragments also work on in-memory text. Markdown fragments match generated heading anchors or explicit HTML anchors. Results distinguish missing files and anchors, missing base or root directories, invalid targets, unreadable documents, and unchecked fragments on other file types. External URLs are skipped.
+
+### Reading code blocks
+
+`CodeSection.body` exposes the code without fence lines or block indentation. Body lines are joined with LF, with no additional terminal newline. `info` holds the trimmed opening fence info string and `language` its first word. Indented code uses an empty info string and `None` for the language. The existing `content` and `meta` fields remain available, including fence syntax in `content`.
+
 ## Command Line
 
 Installing `mdslice` also provides a console command:
@@ -161,6 +197,9 @@ Installing `mdslice` also provides a console command:
 ```bash
 # Print one section per line
 mdslice README.md
+
+# Extract a section by its heading anchor
+mdslice README.md --section installation
 
 # Emit the parsed document as JSON
 mdslice README.md --json

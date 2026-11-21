@@ -1,10 +1,20 @@
 # Changelog
 
-## Unreleased
+## [0.6.0] - 2026-12-10
 
-The parser remains independent of external runtime libraries. The flat section list, enum comparisons, raw block content, and original line-iterator import remain available. The new `from_lines` name aliases `parse_lines`. Use the minor release number for these changes to pre-1.0 parser output. Patch releases are reserved for compatible fixes.
+The parser remains independent of external runtime libraries. The flat section list, enum comparisons, raw block content, and original line-iterator import remain available. The new `from_lines` name aliases `parse_lines`.
 
-| Input | Through 0.5.0 | Unreleased |
+### Added
+
+- Look up headings and extract exact Markdown by anchor, including duplicate headings, child sections, original line endings, and trailing whitespace. The CLI supports `--section ANCHOR`.
+- Walk sections and list items recursively in source order with parent information. Extract tasks from lists inside quotes.
+- Locate individual links, checkboxes and list items with original source coordinates and the owning heading anchor.
+- Resolve local file links and Markdown fragments on demand, including explicit HTML anchors and file-relative paths.
+- Read fenced and indented code through typed `CodeSection.body`, `info`, and `language` fields.
+
+### Parser changes
+
+| Input | Through 0.5.0 | 0.6.0 |
 | --- | --- | --- |
 | A list item with an indented continuation and a second item | List, paragraph, list | One list with two items |
 | A table with an alignment row and no outer pipes | Paragraph | Table with headers, rows and alignments |
