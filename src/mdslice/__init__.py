@@ -18,6 +18,7 @@ from .models import (
     WarningType,
 )
 from .parser import parse_lines
+from .resolver import LinkStatus, ResolvedLink
 from .source import SourceSpan
 
 from_lines = parse_lines
@@ -38,6 +39,8 @@ __all__ = [
     "ListSection",
     "LocatedItem",
     "LocatedLink",
+    "ResolvedLink",
+    "LinkStatus",
     "LocatedTask",
     "SourceSpan",
     "TableSection",

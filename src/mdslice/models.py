@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Union
 
 from .inline import Inline, html_headings, html_nodes, parse_inline, visible_text
+from .resolver import ResolvedLink, resolve_local_links
 from .source import InlineSource, SourceLine, SourceSpan
 
 _TASK_ITEM_RE = re.compile(r"^[-*+]\s+\[([ xX])\]\s+(.*)", re.MULTILINE)
@@ -535,6 +536,11 @@ class MarkdownDocument:
             if isinstance(entry.node, ParsedSection):
                 for link, span in entry.node._link_spans():
                     yield LocatedLink(link.text, link.url or "", span, heading(span))
+
+    def resolve_local_links(self, *, base_dir: Optional[Path] = None,
+                            root: Optional[Path] = None) -> Iterator[ResolvedLink]:
+        """Check local paths and Markdown fragments relative to this file or an explicit base directory."""
+        return resolve_local_links(self, base_dir=base_dir, root=root)
 
     def located_items(self) -> Iterator[LocatedItem]:
         heading = self._heading_lookup()
