@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from io import StringIO
 from pathlib import Path
 from typing import List, Optional, Union
 
@@ -44,7 +45,7 @@ def from_text(text: str, *, drop_comments: bool = False, drop_details: bool = Fa
     :return: A `MarkdownDocument` object representing the structured form of the
         input Markdown text.
     """
-    lines = text.splitlines(keepends=True)
+    lines = StringIO(text, newline="")
     return parse_lines(lines, drop_comments=drop_comments, drop_details=drop_details)
 
 
