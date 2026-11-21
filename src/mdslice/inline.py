@@ -19,6 +19,9 @@ class Inline:
     url: Optional[str] = None
     children: List[Inline] = field(default_factory=list)
 
+    # Token offsets are parser bookkeeping, excluded from public dataclass serialization.
+    _offsets = (0, 0)
+
     def walk(self) -> Iterator[Inline]:
         yield self
         for child in self.children:
@@ -282,7 +285,8 @@ def _emphasis(tokens: List[Union[Inline, _Delimiter]]) -> List[Inline]:
     return [_literal(token) for token in result]
 
 
-def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_links: bool = True) -> List[Inline]:
+def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_links: bool = True,
+                 offset: int = 0) -> List[Inline]:
     if depth > 48:
         return [Inline("text", text)]
     nodes: List[Union[Inline, _Delimiter]] = []
@@ -309,7 +313,9 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
             bare = _bare_link(text, special)
             if bare:
                 flush()
-                node, i = bare
+                node, end = bare
+                node._offsets = (offset + i, offset + end)
+                i = end
                 nodes.append(node)
             else:
                 plain.append(char)
@@ -358,7 +364,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
                 label = text[begin + 1 : close]
                 target = _target(text, close + 1, label, refs)
                 if target:
-                    children = parse_inline(label, refs, depth + 1, bare_links=False)
+                    children = parse_inline(label, refs, depth + 1, bare_links=False, offset=offset + begin + 1)
                     nested_link = any(child.kind == "link" for n in children for child in n.walk())
                     if char == "[" and nested_link:
                         plain.append(char)
@@ -390,6 +396,8 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
             plain.append(text[i:end])
         else:
             flush()
+            if isinstance(node, Inline) and node.kind == "link":
+                node._offsets = (offset + i, offset + end)
             nodes.append(node)
         i = end
     flush()

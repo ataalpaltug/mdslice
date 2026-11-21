@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
-from typing import Iterable, List, NamedTuple, Sequence, Tuple
+from typing import Iterable, List, Sequence, Tuple
 
 from . import constants as syntax
 from .inline import parse_inline, reference_definitions
@@ -18,11 +18,8 @@ from .models import (
     TableSection,
     WarningType,
 )
-
-
-class _Line(NamedTuple):
-    number: int
-    text: str
+from .source import SourceLine as _Line
+from .source import span
 
 
 def _raw(lines: Sequence[_Line]) -> str:
@@ -33,23 +30,34 @@ def _blank(text: str) -> bool:
     return not text.strip() or text.strip() == "&nbsp;"
 
 
-def _cells(text: str) -> List[str]:
+def _cell_sources(line: _Line) -> List[_Line]:
+    """Split a table line while retaining the original columns of decoded escaped pipes."""
     cells = []
-    buf: List[str] = []
+    indices: List[int] = []
+
+    def finish(end: int) -> None:
+        while indices and line.text[indices[-1]].isspace():
+            indices.pop()
+        first = next((i for i, pos in enumerate(indices) if not line.text[pos].isspace()), len(indices))
+        kept = indices[first:]
+        value = "".join(line.text[pos] for pos in kept)
+        columns = tuple(line.at(pos) for pos in kept) + (line.at(kept[-1] + 1 if kept else end),)
+        cells.append(_Line(line.number, value, columns[0], columns))
+        indices.clear()
+
     escaped = False
-    for char in text.strip():
+    for pos, char in enumerate(line.text):
         if char == "|" and escaped:
-            buf[-1] = "|"
+            indices[-1] = pos
         elif char == "|":
-            cells.append("".join(buf).strip())
-            buf.clear()
+            finish(pos)
         else:
-            buf.append(char)
+            indices.append(pos)
         escaped = char == "\\" and not escaped
-    cells.append("".join(buf).strip())
-    if text.lstrip().startswith("|"):
+    finish(len(line.text))
+    if line.text.lstrip().startswith("|"):
         cells.pop(0)
-    if not cells[-1] and text.rstrip().endswith("|"):
+    if cells and not cells[-1].text and line.text.rstrip().endswith("|"):
         cells.pop()
     return cells
 
@@ -57,11 +65,11 @@ def _cells(text: str) -> List[str]:
 def _table_header(lines: Sequence[_Line], i: int) -> bool:
     if i + 1 >= len(lines) or "|" not in lines[i].text or syntax.INDENTED.match(lines[i + 1].text):
         return False
-    delimiters = _cells(lines[i + 1].text)
+    delimiters = [cell.text for cell in _cell_sources(lines[i + 1])]
     return bool(
         delimiters
         and all(syntax.CELL_DELIMITER.fullmatch(d) for d in delimiters)
-        and len(delimiters) == len(_cells(lines[i].text))
+        and len(delimiters) == len(_cell_sources(lines[i]))
     )
 
 
@@ -163,7 +171,7 @@ class _BlockParser:
                 text = lines[i].text
             else:
                 break
-            body.append(_Line(lines[i].number, text))
+            body.append(lines[i].slice(marker.start(1)) if marker else lines[i])
             i += 1
         alert = re.fullmatch(r"\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]", body[0].text.strip(), re.I)
         children = self.blocks(body[1:] if alert else body)
@@ -186,21 +194,25 @@ class _BlockParser:
             match = syntax.ITEM.match(lines[i].text)
             if not match or match[2][-1] != marker or syntax.BREAK.match(lines[i].text):
                 break
-            spaces = len((match[3] or " ").expandtabs(4))
+            width = len((match[1] + match[2] + (match[3] or " ")).expandtabs(4))
+            spaces = width - len(match[1]) - len(match[2])
             padding = spaces if match[4] and spaces <= 4 else 1
             indent = len(match[1]) + len(match[2]) + padding
-            body = [_Line(lines[i].number, (" " * (spaces - padding) + match[4]) if match[4] else "")]
+            marker_line = lines[i]
+            first_body = marker_line.expand_tabs()
+            body = [first_body.slice(min(indent, len(first_body.text)))]
             i += 1
             while i < len(lines):
-                text = lines[i].text.expandtabs(4)
+                expanded = lines[i].expand_tabs()
+                text = expanded.text
                 if _blank(text):
                     if len(body) == 1 and not body[0].text:
                         while i < len(lines) and _blank(lines[i].text):
                             i += 1
                         break
-                    body.append(_Line(lines[i].number, ""))
+                    body.append(lines[i].slice(len(lines[i].text)))
                 elif text.startswith(" " * indent):
-                    body.append(_Line(lines[i].number, text[indent:]))
+                    body.append(expanded.slice(indent))
                 elif syntax.ITEM.match(text) or _interrupt(text) or _blank(body[-1].text):
                     break
                 else:
@@ -209,7 +221,10 @@ class _BlockParser:
             blocks = self.blocks(body)
             own_blocks = [block for block in blocks if not isinstance(block, ListSection)]
             text = "\n\n".join(block.content for block in own_blocks)
-            items.append(ListItem(text, 0, marker in ".)", blocks))
+            item = ListItem(text, 0, marker in ".)", blocks)
+            last = next((line for line in reversed(body) if not _blank(line.text)), marker_line)
+            item.span = span([marker_line.slice(match.start(2)), last])
+            items.append(item)
             for block in blocks:
                 if isinstance(block, ListSection):
                     for child in block.items:
@@ -250,8 +265,11 @@ class _BlockParser:
                     continue
             heading = syntax.ATX.match(text)
             fence = syntax.FENCE.match(text)
+            fragments = []
             if heading:
                 content = re.sub(r"[ \t]+#+[ \t]*$", "", heading[2]).strip()
+                first = heading.start(2) + len(heading[2]) - len(heading[2].lstrip())
+                fragments = [[lines[start].slice(first, first + len(content))]]
                 section = _section(SectionType.HEADER, lines[start:i], depth=len(heading[1]), content=content)
             elif fence:
                 parts = syntax.FENCE_PARTS.fullmatch(fence[1])
@@ -299,16 +317,20 @@ class _BlockParser:
                 i, details = _html_end(lines, start)
                 section = _section(SectionType.HTML, lines[start:i], meta={"tag": "details"} if details else {})
             elif _table_header(lines, start):
-                headers = _cells(text)
+                header_cells = _cell_sources(lines[start])
+                headers = [cell.text for cell in header_cells]
+                fragments = [[cell] for cell in header_cells]
                 align = []
-                for delimiter in _cells(lines[i].text):
+                for cell in _cell_sources(lines[i]):
+                    delimiter = cell.text
                     left, right = delimiter.startswith(":"), delimiter.endswith(":")
                     align.append("center" if left and right else "left" if left else "right" if right else None)
                 i += 1
                 rows = []
                 while i < len(lines) and not _interrupt(lines[i].text):
-                    cells = _cells(lines[i].text)
-                    rows.append((cells + [""] * len(headers))[: len(headers)])
+                    cells = _cell_sources(lines[i])[:len(headers)]
+                    fragments.extend([cell] for cell in cells)
+                    rows.append([cell.text for cell in cells] + [""] * (len(headers) - len(cells)))
                     i += 1
                 section = TableSection(
                     SectionType.TABLE,
@@ -323,6 +345,7 @@ class _BlockParser:
                 while i < len(lines) and not syntax.SETEXT.match(lines[i].text) and not _interrupt(lines[i].text):
                     i += 1
                 underline = syntax.SETEXT.match(lines[i].text) if i < len(lines) else None
+                fragments = [list(lines[start:i])]
                 if underline:
                     content = _raw(lines[start:i]).strip()
                     i += 1
@@ -336,6 +359,7 @@ class _BlockParser:
                         if len(nodes) == 1 and nodes[0].kind == "image":
                             kind = SectionType.IMAGE
                     section = _section(kind, lines[start:i])
+            section._inline_sources = fragments
             section._references = self.references
             if (self.drop_comments and section.type == SectionType.COMMENT) or (
                 self.drop_details and section.type == SectionType.HTML and section.meta.get("tag") == "details"

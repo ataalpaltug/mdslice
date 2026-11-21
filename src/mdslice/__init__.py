@@ -5,6 +5,9 @@ from .models import (
     HeadingNode,
     ListItem,
     ListSection,
+    LocatedItem,
+    LocatedLink,
+    LocatedTask,
     MarkdownDocument,
     ParsedSection,
     ParseWarning,
@@ -15,6 +18,7 @@ from .models import (
     WarningType,
 )
 from .parser import parse_lines
+from .source import SourceSpan
 
 from_lines = parse_lines
 
@@ -32,6 +36,10 @@ __all__ = [
     "ParsedSection",
     "ListItem",
     "ListSection",
+    "LocatedItem",
+    "LocatedLink",
+    "LocatedTask",
+    "SourceSpan",
     "TableSection",
     "Inline",
     "HeadingNode",

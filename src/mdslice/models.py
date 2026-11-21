@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum, auto
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Union
 
 from .inline import Inline, html_headings, html_nodes, parse_inline, visible_text
+from .source import InlineSource, SourceLine, SourceSpan
 
 _TASK_ITEM_RE = re.compile(r"^[-*+]\s+\[([ xX])\]\s+(.*)", re.MULTILINE)
 
@@ -76,6 +78,7 @@ class ParsedSection:
     start_line: Optional[int] = None
     end_line: Optional[int] = None
 
+    _inline_sources: List[List[SourceLine]] = field(default_factory=list, init=False, repr=False, compare=False)
     _heading_offset: int = field(default=0, init=False, repr=False, compare=False)
     _references: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
@@ -88,6 +91,16 @@ class ParsedSection:
         if self.meta.get("reference_definition"):
             return []
         return parse_inline(self.content.strip(" \t"), self._references)
+
+    def _link_spans(self) -> Iterator[tuple[Inline, SourceSpan]]:
+        for fragment in self._inline_sources:
+            source = InlineSource(fragment)
+            text = source.text.strip(" \t")
+            offset = len(source.text) - len(source.text.lstrip(" \t"))
+            for inline in parse_inline(text, self._references, offset=offset):
+                for node in inline.walk():
+                    if node.kind == "link":
+                        yield node, source.span(*node._offsets)
 
     def __post_init__(self) -> None:
         # Callers may still pass meta=None explicitly; normalise to a dict so
@@ -160,6 +173,7 @@ class ListItem:
     text: str
     level: int
     ordered: bool
+    span: Optional[SourceSpan] = field(default=None, init=False, compare=False)
     _blocks: List[ParsedSection] = field(default_factory=list, repr=False, compare=False)
 
     @property
@@ -214,6 +228,29 @@ class WalkEntry:
             entry = WalkEntry(child, self.node)
             yield entry
             yield from entry.descendants()
+
+
+@dataclass(frozen=True)
+class LocatedLink:
+    text: str
+    url: str
+    span: SourceSpan
+    heading: Optional[str]
+
+
+@dataclass(frozen=True)
+class LocatedItem:
+    item: ListItem
+    span: SourceSpan
+    heading: Optional[str]
+
+
+@dataclass(frozen=True)
+class LocatedTask:
+    text: str
+    checked: bool
+    span: SourceSpan
+    heading: Optional[str]
 
 
 class MarkdownDocument:
@@ -476,6 +513,42 @@ class MarkdownDocument:
                         "text": m.group(2).strip(),
                     })
         return result
+
+    def _heading_lookup(self) -> Callable[[SourceSpan], Optional[str]]:
+        positions = []
+        anchors = []
+        for root in self.heading_tree():
+            for entry in root.walk():
+                if entry.heading.start_line is not None:
+                    positions.append((entry.heading.start_line, entry.heading._heading_offset + 1))
+                    anchors.append(entry.anchor)
+
+        def lookup(span: SourceSpan) -> Optional[str]:
+            index = bisect_right(positions, (span.start_line, span.start_column))
+            return anchors[index - 1] if index else None
+
+        return lookup
+
+    def located_links(self) -> Iterator[LocatedLink]:
+        heading = self._heading_lookup()
+        for entry in self.walk():
+            if isinstance(entry.node, ParsedSection):
+                for link, span in entry.node._link_spans():
+                    yield LocatedLink(link.text, link.url or "", span, heading(span))
+
+    def located_items(self) -> Iterator[LocatedItem]:
+        heading = self._heading_lookup()
+        for entry in self.walk():
+            if isinstance(entry.node, ListItem) and entry.node.span:
+                yield LocatedItem(entry.node, entry.node.span, heading(entry.node.span))
+
+    def located_tasks(self) -> Iterator[LocatedTask]:
+        for located in self.located_items():
+            task = located.item.task()
+            if task and located.item.blocks:
+                first = located.item.blocks[0]._inline_sources[0][0]
+                yield LocatedTask(task["text"], task["checked"],
+                                  SourceSpan(first.number, first.at(0), first.number, first.at(3)), located.heading)
 
     def links(self) -> List[dict[str, str]]:
         return [{"text": node.text, "url": node.url or ""} for node in self._inline_nodes("link")]
