@@ -24,8 +24,13 @@ def test_html_filters_preserve_code_and_following_requirement(tmp_path, capsys):
         "\n# Next\n\n~~~\n<!-- literal -->\n~~~"
     )
     doc = from_text(text)
-    assert [s.type for s in doc] == [SectionType.COMMENT, SectionType.HTML, SectionType.HEADER, SectionType.CODE]
-    assert doc.sections[1].end_line == 6
+    assert [(s.type, s.start_line, s.end_line) for s in doc] == [
+        (SectionType.COMMENT, 1, 1),
+        (SectionType.HTML, 2, 3),
+        (SectionType.HTML, 5, 6),
+        (SectionType.HEADER, 7, 7),
+        (SectionType.CODE, 9, 11),
+    ]
     path = tmp_path / "input.md"
     path.write_text(text, encoding="utf-8")
     main([str(path), "--drop-comments", "--drop-details", "--json"])
@@ -73,3 +78,34 @@ def test_lazy_paragraph_lines_still_continue_quotes_and_items():
     assert quote.children[0].content == "foo\n    - bar"
     listing, = from_text("- a\n  b\nlazy\n")
     assert listing.items[0].text == "a\nb\nlazy"
+
+
+DETAILS = (
+    "# Top\n\n<details>\n<summary>More</summary>\n\n## Inside\n\nUse `</details>` and [spec](#inside).\n\n"
+    "- [ ] hidden task\n\n</details>\n\n[go](#inside)\n"
+)
+
+
+def test_markdown_inside_details_is_parsed():
+    doc = from_text(DETAILS)
+    assert [n.anchor for root in doc.heading_tree() for n in root.walk()] == ["top", "inside"]
+    assert [link["url"] for link in doc.links()] == ["#inside", "#inside"]
+    assert all(r.status.value == "ok" for r in doc.resolve_local_links())
+    assert doc.tasks() == [{"checked": False, "text": "hidden task"}]
+    assert [s.meta.get("tag") for s in doc if s.type == SectionType.HTML] == ["details", "details"]
+
+
+def test_drop_details_omits_parsed_body_and_ignores_tags_in_code():
+    doc = from_text(DETAILS, drop_details=True)
+    assert [(s.type, s.start_line) for s in doc] == [(SectionType.HEADER, 1), (SectionType.PARAGRAPH, 14)]
+
+
+def test_unclosed_details_is_kept():
+    doc = from_text("<details>\n\ntext\n", drop_details=True)
+    assert [s.type for s in doc] == [SectionType.HTML, SectionType.PARAGRAPH]
+
+
+def test_drop_details_inside_quote():
+    quote, = from_text("> <details>\n>\n> secret\n>\n> </details>\n> public\n", drop_details=True)
+    assert [c.content for c in quote.children] == ["public"]
+    assert quote.content == "> public"

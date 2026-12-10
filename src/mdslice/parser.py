@@ -183,47 +183,54 @@ def _section(kind: SectionType, lines: Sequence[_Line], **kwargs) -> ParsedSecti
 
 
 class _DetailsTags(HTMLParser):
-    def __init__(self):
+    def __init__(self, depth: int):
         super().__init__()
-        self.depth = 0
+        self.depth = depth
+        self.touched = False
 
     def handle_starttag(self, tag, attrs):
         if tag == "details":
             self.depth += 1
+            self.touched = True
 
     def handle_endtag(self, tag):
         if tag == "details":
-            self.depth -= 1
+            self.depth = max(0, self.depth - 1)
+            self.touched = True
 
 
 _DECLARATIONS = re.compile(r"^ {0,3}(<\?|<!\[CDATA\[|<![A-Z])")
 
 
-def _html_end(lines: Sequence[_Line], start: int) -> Tuple[int, bool]:
+def _html_end(lines: Sequence[_Line], start: int, details: int) -> Tuple[int, int, bool]:
+    """Return the end of an HTML block, the open ``<details>`` depth after it, and whether it has details tags.
+
+    A block that closes the outermost ``<details>`` ends on that line, so Markdown that follows the closing tag
+    without a blank line is still parsed.
+    """
     text = lines[start].text.lstrip()
-    if re.match(r"<details(?=[\s/>]|$)", text, re.I):
-        tags = _DetailsTags()
-        for i in range(start, len(lines)):
-            tags.feed(lines[i].text + "\n")
-            if tags.depth == 0 and not tags.rawdata:
-                return i + 1, True
     declaration = _DECLARATIONS.match(text)
     if declaration:
         terminator = {"<?": "?>", "<![CDATA[": "]]>"}.get(declaration[1], ">")
         i = start + 1
         while terminator not in lines[i - 1].text and i < len(lines):
             i += 1
-        return i, False
+        return i, details, False
     raw_tag = re.match(r"<(script|style|pre|textarea)(?=[\s>]|$)", text, re.I)
     i = start + 1
     if raw_tag:
         close = re.compile(r"</" + raw_tag[1] + r"\s*>", re.I)
         while not close.search(lines[i - 1].text) and i < len(lines):
             i += 1
-    else:
-        while i < len(lines) and not _blank(lines[i].text):
-            i += 1
-    return i, False
+        return i, details, False
+    tags = _DetailsTags(details)
+    i = start
+    while i < len(lines) and (i == start or not _blank(lines[i].text)):
+        tags.feed(lines[i].text + "\n")
+        i += 1
+        if tags.touched and tags.depth == 0 and not tags.rawdata:
+            break
+    return i, tags.depth, tags.touched
 
 
 class _BlockParser:
@@ -324,6 +331,14 @@ class _BlockParser:
 
     def blocks(self, lines: Sequence[_Line]) -> List[ParsedSection]:
         sections: List[ParsedSection] = []
+        # Sections inside an open <details> element wait here until it closes, so drop_details can omit them.
+        pending: List[ParsedSection] = []
+        details = 0
+        details_start: Optional[int] = None
+
+        def keep(section: ParsedSection) -> None:
+            (pending if self.drop_details and details_start is not None else sections).append(section)
+
         i = 0
         while i < len(lines):
             start = i
@@ -337,8 +352,8 @@ class _BlockParser:
                     end += 1
                 for label, url, count in reference_definitions(_raw(lines[start:end])):
                     self.references.setdefault(label, url)
-                    sections.append(_section(SectionType.PARAGRAPH, lines[start:start + count],
-                                             meta={"reference_definition": True}))
+                    keep(_section(SectionType.PARAGRAPH, lines[start:start + count],
+                                  meta={"reference_definition": True}))
                     start += count
                 if start > i - 1:
                     i = start
@@ -394,8 +409,11 @@ class _BlockParser:
                     i += 1
                 section = _section(SectionType.COMMENT, lines[start:i])
             elif _DECLARATIONS.match(text) or syntax.HTML_BLOCK.match(text) or syntax.COMPLETE_TAG.fullmatch(text):
-                i, details = _html_end(lines, start)
-                section = _section(SectionType.HTML, lines[start:i], meta={"tag": "details"} if details else {})
+                opened = details
+                i, details, touched = _html_end(lines, start, details)
+                if touched and not opened:
+                    details_start = start
+                section = _section(SectionType.HTML, lines[start:i], meta={"tag": "details"} if touched else {})
             elif _table_header(lines, start):
                 header_cells = _cell_sources(lines[start])
                 headers = [cell.text for cell in header_cells]
@@ -446,12 +464,17 @@ class _BlockParser:
                     section = _section(kind, lines[start:i])
             section._inline_sources = fragments
             section._references = self.references
-            if (self.drop_comments and section.type == SectionType.COMMENT) or (
-                self.drop_details and section.type == SectionType.HTML and section.meta.get("tag") == "details"
-            ):
+            if self.drop_comments and section.type == SectionType.COMMENT:
                 self.hidden.update(line.number for line in lines[start:i])
             elif section.content or section.type == SectionType.HEADER:
-                sections.append(section)
+                keep(section)
+            if details_start is not None and not details:
+                if self.drop_details:
+                    self.hidden.update(line.number for line in lines[details_start:i])
+                    pending.clear()
+                details_start = None
+        # An unclosed <details> element is not omitted.
+        sections.extend(pending)
         return sections
 
 
