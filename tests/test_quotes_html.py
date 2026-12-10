@@ -45,3 +45,31 @@ def test_list_start_after_quote_is_not_lazy_continuation(marker):
     quote, listing = from_text(f"> [!NOTE]\n> Something\n{marker}\n")
     assert (quote.type, quote.end_line) == (SectionType.QUOTE, 2)
     assert (listing.type, listing.start_line) == (SectionType.LIST, 3)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "> ```\n> code\nnext line\n",
+        "> <div>\n> x\nnext line\n",
+        "> a | b\n> --|--\n> 1 | 2\nnext line\n",
+    ],
+)
+def test_lazy_line_needs_open_paragraph_in_quote(text):
+    quote, paragraph = from_text(text)
+    assert (quote.type, quote.end_line) == (SectionType.QUOTE, text.count("\n") - 1)
+    assert (paragraph.type, paragraph.content) == (SectionType.PARAGRAPH, "next line")
+
+
+@pytest.mark.parametrize("text", ["* c\n   ```\nnext line\n", "- a\n\n      code\nnext line\n"])
+def test_lazy_line_needs_open_paragraph_in_list_item(text):
+    listing, paragraph = from_text(text)
+    assert listing.type == SectionType.LIST
+    assert (paragraph.type, paragraph.content) == (SectionType.PARAGRAPH, "next line")
+
+
+def test_lazy_paragraph_lines_still_continue_quotes_and_items():
+    quote, = from_text("> foo\n    - bar\n")
+    assert quote.children[0].content == "foo\n    - bar"
+    listing, = from_text("- a\n  b\nlazy\n")
+    assert listing.items[0].text == "a\nb\nlazy"

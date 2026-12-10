@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
-from typing import Iterable, List, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from . import constants as syntax
 from .inline import parse_inline, reference_definitions
@@ -93,6 +93,90 @@ def _starts_block(text: str) -> bool:
     return _interrupt(text) or bool(syntax.ITEM.match(text))
 
 
+def _leaf(text: str) -> str:
+    """Strip nested quote and list markers from a container line."""
+    while True:
+        nested = syntax.QUOTE.match(text)
+        item = syntax.ITEM.match(text)
+        if nested:
+            text = nested[1]
+        elif item:
+            text = item[4] or ""
+        else:
+            return text
+
+
+class _OpenBlock:
+    """Follow a container's lines closely enough to know whether a paragraph is open for lazy lines.
+
+    Only a paragraph accepts lazy continuation lines. Code fences, HTML blocks, tables, indented code
+    and headings do not.
+    """
+
+    def __init__(self) -> None:
+        self.paragraph = False
+        self.table = False
+        self.fence: Optional["re.Pattern[str]"] = None
+        self.html_end: Optional["re.Pattern[str]"] = None
+        self.previous = ""
+
+    def feed(self, text: str) -> None:
+        leaf = _leaf(text)
+        previous, self.previous = self.previous, leaf
+        if self.fence is not None:
+            if self.fence.fullmatch(leaf):
+                self.fence = None
+            return
+        if self.html_end is not None:
+            if self.html_end.search(leaf):
+                self.html_end = None
+            return
+        paragraph, self.paragraph = self.paragraph, False
+        if _blank(leaf):
+            self.table = False
+            return
+        fence = syntax.FENCE.match(leaf)
+        if fence:
+            self.fence = _fence_close(fence[1])
+            self.table = False
+            return
+        if self.table and not _interrupt(leaf):
+            return
+        self.table = False
+        html_end = _html_start(leaf, paragraph)
+        if html_end is not None:
+            if not html_end.search(leaf):
+                self.html_end = html_end
+            return
+        if paragraph and syntax.SETEXT.match(leaf):
+            return
+        if paragraph and "|" in previous and _table_header([_Line(0, previous), _Line(0, leaf)], 0):
+            self.table = True
+            return
+        if _interrupt(leaf) or (not paragraph and syntax.INDENTED.match(leaf)):
+            return
+        self.paragraph = True
+
+
+def _fence_close(opening: str) -> "re.Pattern[str]":
+    marker = syntax.FENCE_PARTS.fullmatch(opening)
+    assert marker
+    return re.compile(r" {0,3}" + re.escape(marker[1][0]) + "{" + str(len(marker[1])) + r",}[ \t]*")
+
+
+def _html_start(text: str, paragraph: bool) -> Optional["re.Pattern[str]"]:
+    """Return the end condition of an HTML block starting on this line, or None."""
+    if syntax.COMMENT.match(text):
+        return re.compile("-->")
+    declaration = _DECLARATIONS.match(text)
+    if declaration:
+        return re.compile(re.escape({"<?": "?>", "<![CDATA[": "]]>"}.get(declaration[1], ">")))
+    if syntax.HTML_BLOCK.match(text) or (not paragraph and syntax.COMPLETE_TAG.fullmatch(text)):
+        raw_tag = re.match(r" {0,3}<(script|style|pre|textarea)(?=[\s>]|$)", text, re.I)
+        return re.compile(r"</" + raw_tag[1] + r"\s*>", re.I) if raw_tag else re.compile(r"^\s*$")
+    return None
+
+
 def _section(kind: SectionType, lines: Sequence[_Line], **kwargs) -> ParsedSection:
     content = kwargs.pop("content", _raw(lines))
     return ParsedSection(kind, content, start_line=lines[0].number, end_line=lines[-1].number, **kwargs)
@@ -156,25 +240,12 @@ class _BlockParser:
     def _quote(self, lines: Sequence[_Line], start: int) -> Tuple[QuoteSection, int]:
         body: List[_Line] = []
         i = start
-        lazy = False
+        state = _OpenBlock()
         while i < len(lines):
             marker = syntax.QUOTE.match(lines[i].text)
             if marker:
-                text = marker[1]
-                leaf = text
-                while True:
-                    nested = syntax.QUOTE.match(leaf)
-                    item = syntax.ITEM.match(leaf)
-                    if nested:
-                        leaf = nested[1]
-                    elif item:
-                        leaf = item[4] or ""
-                    else:
-                        break
-                lazy = not _interrupt(leaf) and not syntax.INDENTED.match(leaf)
-            elif lazy and not _starts_block(lines[i].text):
-                text = lines[i].text
-            else:
+                state.feed(marker[1])
+            elif not state.paragraph or _starts_block(lines[i].text):
                 break
             body.append(lines[i].slice(marker.start(1)) if marker else lines[i])
             i += 1
@@ -206,6 +277,8 @@ class _BlockParser:
             marker_line = lines[i]
             first_body = marker_line.expand_tabs()
             body = [first_body.slice(min(indent, len(first_body.text)))]
+            state = _OpenBlock()
+            state.feed(body[0].text)
             i += 1
             while i < len(lines):
                 expanded = lines[i].expand_tabs()
@@ -216,9 +289,11 @@ class _BlockParser:
                             i += 1
                         break
                     body.append(lines[i].slice(len(lines[i].text)))
+                    state.feed("")
                 elif text.startswith(" " * indent):
                     body.append(expanded.slice(indent))
-                elif syntax.ITEM.match(text) or _interrupt(text) or _blank(body[-1].text):
+                    state.feed(body[-1].text)
+                elif not state.paragraph or _starts_block(text):
                     break
                 else:
                     body.append(lines[i])
