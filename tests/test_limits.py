@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 
@@ -29,3 +30,14 @@ def test_content_past_the_nesting_limit_becomes_a_paragraph():
         depth += 1
     assert depth == MAX_NESTING
     assert node.children[0].content == ">" * 5 + " deep"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["[" * 5000 + "a" + "]" * 5000 + "(u)", "[a](<" * 5000, "[a](b" * 5000, "[" * 20000, '[a](b "' * 3000],
+    ids=["nested-brackets", "pointy-destinations", "open-destinations", "open-brackets", "open-titles"],
+)
+def test_inline_link_scanning_stays_fast(text):
+    start = time.perf_counter()
+    from_text(text).sections[0].inlines
+    assert time.perf_counter() - start < 2

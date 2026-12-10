@@ -8,7 +8,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from html.entities import html5
 from html.parser import HTMLParser
-from typing import Iterator, List, Mapping, Optional, Tuple, Union
+from typing import Dict, Iterator, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
 
@@ -95,10 +95,6 @@ _ANGLE_EMAIL = re.compile(
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>"
 )
 _AUTOLINK = re.compile(r"<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*)>")
-_DESTINATION = re.compile(
-    r"[ \t\n]*(?:<((?:\\.|[^<>\n\\])*)>|((?!<)[^ \t\n]*?))"
-    r"(?:[ \t\n]+(" + _TITLE + r"))?[ \t\n]*"
-)
 _ESCAPED = re.compile(r"\\([" + re.escape(string.punctuation) + r"])")
 _ENTITY = re.compile(r"&(?:#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6})|[A-Za-z][A-Za-z0-9]+);")
 
@@ -180,22 +176,6 @@ def _balanced(text: str, start: int, opening: str, closing: str) -> int:
         if char == "\\":
             i += 2
             continue
-        if opening == "[" and char == "`":
-            run = _CODE_RUN.match(text, i)
-            assert run
-            close = next((m for m in _CODE_RUN.finditer(text, run.end()) if m[0] == run[0]), None)
-            i = close.end() if close else run.end()
-            continue
-        if opening == "[" and char == "<":
-            tag = (
-                _RAW_INLINE.match(text, i)
-                or _TAG.match(text, i)
-                or _AUTOLINK.match(text, i)
-                or _ANGLE_EMAIL.match(text, i)
-            )
-            if tag:
-                i = tag.end()
-                continue
         if char == opening:
             depth += 1
         elif char == closing:
@@ -206,24 +186,110 @@ def _balanced(text: str, start: int, opening: str, closing: str) -> int:
     return -1
 
 
+def _closers(text: str) -> Dict[int, int]:
+    """Match every bracket in one pass, skipping escapes, code spans, raw HTML and autolinks."""
+    result: Dict[int, int] = {}
+    openers: List[int] = []
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if char == "\\":
+            i += 2
+            continue
+        if char == "`":
+            run = _CODE_RUN.match(text, i)
+            assert run
+            close = next((m for m in _CODE_RUN.finditer(text, run.end()) if m[0] == run[0]), None)
+            i = close.end() if close else run.end()
+            continue
+        if char == "<":
+            tag = (
+                _RAW_INLINE.match(text, i)
+                or _TAG.match(text, i)
+                or _AUTOLINK.match(text, i)
+                or _ANGLE_EMAIL.match(text, i)
+            )
+            if tag:
+                i = tag.end()
+                continue
+        if char == "[":
+            openers.append(i)
+        elif char == "]" and openers:
+            result[openers.pop()] = i
+        i += 1
+    return result
+
+
+def _spacing(text: str, i: int) -> int:
+    while i < len(text) and text[i] in " \t\n":
+        i += 1
+    return i
+
+
+def _inline_link(text: str, pos: int) -> Optional[Tuple[str, int]]:
+    """Parse ``(destination "title")`` at ``pos`` without scanning past the destination and title."""
+    i = _spacing(text, pos + 1)
+    if text.startswith("<", i):
+        j = i + 1
+        while j < len(text) and text[j] not in "<>\n":
+            j += 2 if text[j] == "\\" and j + 1 < len(text) and text[j + 1] in string.punctuation else 1
+        if not text.startswith(">", j):
+            return None
+        raw, j = text[i + 1 : j], j + 1
+    else:
+        j, depth = i, 0
+        while j < len(text):
+            char = text[j]
+            if char == "\\" and j + 1 < len(text) and text[j + 1] in string.punctuation:
+                j += 2
+                continue
+            if char.isspace() or ord(char) < 0x20 or char == "\x7f":
+                break
+            if char == "(":
+                depth += 1
+                if depth > 32:
+                    return None
+            elif char == ")":
+                if not depth:
+                    break
+                depth -= 1
+            j += 1
+        if depth or (j == i and not text.startswith(")", j)):
+            return None
+        raw = text[i:j]
+    k = _spacing(text, j)
+    if k > j and k < len(text) and text[k] in "\"'(":
+        close = ")" if text[k] == "(" else text[k]
+        m = k + 1
+        while m < len(text) and text[m] != close:
+            if text[k] == "(" and text[m] == "(":
+                return None
+            m += 2 if text[m] == "\\" else 1
+        if m >= len(text):
+            return None
+        k = _spacing(text, m + 1)
+    return (_url(raw), k + 1) if text.startswith(")", k) else None
+
+
 _LABEL = re.compile(r"\[((?:\\.|[^\[\]\\]){0,999})\]", re.DOTALL)
 
 
-def _target(text: str, pos: int, label: str, refs: Mapping[str, str]) -> Optional[Tuple[str, int]]:
+def _target(text: str, begin: int, close: int, refs: Mapping[str, str]) -> Optional[Tuple[str, int]]:
+    """Resolve the link target after the label ``text[begin:close + 1]``."""
+    pos = close + 1
     if text.startswith("(", pos):
-        end = _balanced(text, pos, "(", ")")
-        match = _DESTINATION.fullmatch(text[pos + 1 : end]) if end >= 0 else None
-        if match:
-            return _url(match[1] or match[2] or ""), end + 1
+        inline = _inline_link(text, pos)
+        if inline:
+            return inline
     following = _LABEL.match(text, pos)
     if following and following[1]:
         # A full reference uses only its own label, without falling back to the shortcut form.
         url = refs.get(_label(following[1]))
         return (url, following.end()) if url is not None else None
-    if not _LABEL.fullmatch("[" + label + "]"):
+    if not _LABEL.fullmatch(text, begin, close + 1):
         return None
     # A collapsed reference consumes "[]"; anything else after a shortcut reference stays text.
-    url = refs.get(_label(label))
+    url = refs.get(_label(text[begin + 1 : close]))
     return (url, following.end() if following else pos) if url is not None else None
 
 
@@ -298,6 +364,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
         return [Inline("text", text)]
     nodes: List[Union[Inline, _Delimiter]] = []
     plain: List[str] = []
+    closers: Optional[Dict[int, int]] = None
 
     def flush() -> None:
         if plain:
@@ -366,10 +433,12 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
                 end = close.end()
         elif char == "[" or text.startswith("![", i):
             begin = i if char == "[" else i + 1
-            close = _balanced(text, begin, "[", "]")
+            if closers is None:
+                closers = _closers(text)
+            close = closers.get(begin, -1)
             if close >= 0:
                 label = text[begin + 1 : close]
-                target = _target(text, close + 1, label, refs)
+                target = _target(text, begin, close, refs)
                 if target:
                     children = parse_inline(label, refs, depth + 1, bare_links=False, offset=offset + begin + 1)
                     nested_link = any(child.kind == "link" and child._bracket for n in children for child in n.walk())
