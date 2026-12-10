@@ -135,3 +135,14 @@ def test_destinations_are_encoded_like_commonmark():
     assert [link["url"] for link in doc.links()] == [
         "x%5B1%5D.md", "a%20b", "%25zz%41", "http://h/%5Bx%5D", "http://www.e.com/%5By%5D"
     ]
+
+
+def test_headings_in_quotes_and_lists_have_anchors():
+    doc = from_text("# Setup\n\n> ## Setup\n\n- ### Setup\n\n# Setup\n\n[a](#setup-1) [b](#setup-2) [c](#setup-3)\n")
+    assert [root.anchor for root in doc.heading_tree()] == ["setup", "setup-3"]
+    nested, = doc.heading_tree(nested=True)[:1]
+    assert [n.anchor for n in nested.walk()] == ["setup", "setup-1", "setup-2"]
+    assert doc.heading_by_anchor("setup-2").heading.start_line == 5
+    assert [r.status.value for r in doc.resolve_local_links()] == ["ok", "ok", "ok"]
+    assert doc.section_source("setup-1") is None
+    assert doc.section_source("setup").startswith("# Setup\n\n> ## Setup")

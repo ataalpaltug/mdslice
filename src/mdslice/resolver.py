@@ -33,7 +33,7 @@ class ResolvedLink:
 
 
 def _anchors(doc: MarkdownDocument) -> Set[str]:
-    names = {node.anchor for root in doc.heading_tree() for node in root.walk()}
+    names = {node.anchor for root in doc.heading_tree(nested=True) for node in root.walk()}
     names.update(node.text for node in doc._inline_nodes("anchor"))
     return names
 
