@@ -194,8 +194,9 @@ class _DetailsTags(HTMLParser):
             self.touched = True
 
     def handle_endtag(self, tag):
-        if tag == "details":
-            self.depth = max(0, self.depth - 1)
+        # A closing tag without an open <details> element is ignored.
+        if tag == "details" and self.depth:
+            self.depth -= 1
             self.touched = True
 
 

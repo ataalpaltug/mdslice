@@ -122,3 +122,8 @@ def test_commonmark_0_31_2_html_block_starts(line):
 def test_closing_raw_text_tag_does_not_interrupt_paragraph():
     paragraph, = from_text("para\n</pre>\n")
     assert paragraph.content == "para\n</pre>"
+
+
+def test_stray_closing_details_tag_follows_commonmark():
+    html, = from_text("</details>\n- [ ] t\n", drop_details=True)
+    assert (html.type, html.end_line, html.meta) == (SectionType.HTML, 2, {})
