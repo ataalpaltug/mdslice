@@ -233,6 +233,10 @@ def _html_end(lines: Sequence[_Line], start: int, details: int) -> Tuple[int, in
     return i, tags.depth, tags.touched
 
 
+MAX_NESTING = 100
+"""Quotes and list items nested deeper than this keep their content as one paragraph."""
+
+
 class _BlockParser:
     def __init__(self, doc: MarkdownDocument, drop_comments: bool, drop_details: bool):
         self.doc = doc
@@ -240,6 +244,7 @@ class _BlockParser:
         self.drop_details = drop_details
         self.hidden: set[int] = set()
         self.references: dict[str, str] = {}
+        self.nesting = 0
 
     def _visible(self, lines: Sequence[_Line]) -> str:
         return "\n".join(line.text for line in lines if line.number not in self.hidden)
@@ -330,6 +335,22 @@ class _BlockParser:
         ), i
 
     def blocks(self, lines: Sequence[_Line]) -> List[ParsedSection]:
+        if self.nesting >= MAX_NESTING:
+            content = [i for i, line in enumerate(lines) if not _blank(line.text)]
+            if not content:
+                return []
+            kept = lines[content[0] : content[-1] + 1]
+            section = _section(SectionType.PARAGRAPH, kept)
+            section._inline_sources = [list(kept)]
+            section._references = self.references
+            return [section]
+        self.nesting += 1
+        try:
+            return self._blocks(lines)
+        finally:
+            self.nesting -= 1
+
+    def _blocks(self, lines: Sequence[_Line]) -> List[ParsedSection]:
         sections: List[ParsedSection] = []
         # Sections inside an open <details> element wait here until it closes, so drop_details can omit them.
         pending: List[ParsedSection] = []
