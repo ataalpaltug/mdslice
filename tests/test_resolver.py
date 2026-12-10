@@ -43,3 +43,17 @@ def test_fragment_in_non_utf8_markdown_reports_unreadable(tmp_path):
     doc = from_text("[bad](bad.md#target)")
     result, = doc.resolve_local_links(base_dir=tmp_path)
     assert result.status is LinkStatus.UNREADABLE
+
+
+def test_local_images_are_checked_in_source_order(tmp_path):
+    (tmp_path / "ok.png").touch()
+    doc = from_text("[![badge](missing.png)](ok.png) ![x](ok.png) ![remote](https://e.org/a.png)")
+    results = list(doc.resolve_local_links(base_dir=tmp_path))
+    assert [(r.link.kind, r.link.url, r.status) for r in results] == [
+        ("link", "ok.png", LinkStatus.OK),
+        ("image", "missing.png", LinkStatus.MISSING_FILE),
+        ("image", "ok.png", LinkStatus.OK),
+    ]
+    assert results[1].link.span.start_column == 2
+    assert [r.link.kind for r in doc.resolve_local_links(base_dir=tmp_path, images=False)] == ["link"]
+    assert [i.url for i in doc.located_images()] == ["missing.png", "ok.png", "https://e.org/a.png"]

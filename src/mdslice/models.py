@@ -93,14 +93,14 @@ class ParsedSection:
             return []
         return parse_inline(self.content.strip(" \t"), self._references)
 
-    def _link_spans(self) -> Iterator[tuple[Inline, SourceSpan]]:
+    def _link_spans(self, kinds: tuple[str, ...] = ("link",)) -> Iterator[tuple[Inline, SourceSpan]]:
         for fragment in self._inline_sources:
             source = InlineSource(fragment)
             text = source.text.strip(" \t")
             offset = len(source.text) - len(source.text.lstrip(" \t"))
             for inline in parse_inline(text, self._references, offset=offset):
                 for node in inline.walk():
-                    if node.kind == "link":
+                    if node.kind in kinds:
                         yield node, source.span(*node._offsets)
 
     def __post_init__(self) -> None:
@@ -233,10 +233,13 @@ class WalkEntry:
 
 @dataclass(frozen=True)
 class LocatedLink:
+    """A link or image with its source span; ``kind`` is ``"link"`` or ``"image"``."""
+
     text: str
     url: str
     span: SourceSpan
     heading: Optional[str]
+    kind: str = "link"
 
 
 @dataclass(frozen=True)
@@ -531,16 +534,23 @@ class MarkdownDocument:
         return lookup
 
     def located_links(self) -> Iterator[LocatedLink]:
+        return self._located(("link",))
+
+    def located_images(self) -> Iterator[LocatedLink]:
+        """Yield Markdown images with source spans. HTML ``<img>`` tags have no span and are not included."""
+        return self._located(("image",))
+
+    def _located(self, kinds: tuple[str, ...]) -> Iterator[LocatedLink]:
         heading = self._heading_lookup()
         for entry in self.walk():
             if isinstance(entry.node, ParsedSection):
-                for link, span in entry.node._link_spans():
-                    yield LocatedLink(link.text, link.url or "", span, heading(span))
+                for link, span in entry.node._link_spans(kinds):
+                    yield LocatedLink(link.text, link.url or "", span, heading(span), str(link.kind))
 
-    def resolve_local_links(self, *, base_dir: Optional[Path] = None,
-                            root: Optional[Path] = None) -> Iterator[ResolvedLink]:
-        """Check local paths and Markdown fragments relative to this file or an explicit base directory."""
-        return resolve_local_links(self, base_dir=base_dir, root=root)
+    def resolve_local_links(self, *, base_dir: Optional[Path] = None, root: Optional[Path] = None,
+                            images: bool = True) -> Iterator[ResolvedLink]:
+        """Check local link and image paths and Markdown fragments relative to this file or ``base_dir``."""
+        return resolve_local_links(self, base_dir=base_dir, root=root, images=images)
 
     def located_items(self) -> Iterator[LocatedItem]:
         heading = self._heading_lookup()

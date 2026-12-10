@@ -478,7 +478,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
             plain.append(text[i:end])
         else:
             flush()
-            if isinstance(node, Inline) and node.kind == "link":
+            if isinstance(node, Inline) and node.kind in ("link", "image"):
                 node._offsets = (offset + i, offset + end)
             nodes.append(node)
         i = end

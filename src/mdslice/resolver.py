@@ -39,14 +39,14 @@ def _anchors(doc: MarkdownDocument) -> Set[str]:
 
 
 def resolve_local_links(
-    doc: MarkdownDocument, *, base_dir: Optional[Path] = None, root: Optional[Path] = None
+    doc: MarkdownDocument, *, base_dir: Optional[Path] = None, root: Optional[Path] = None, images: bool = True
 ) -> Iterator[ResolvedLink]:
     from .main import parse_markdown_file
 
     origin = doc.path.resolve() if doc.path else None
     base = Path(base_dir) if base_dir is not None else origin.parent if origin else None
     cache = {}
-    for link in doc.located_links():
+    for link in doc._located(("link", "image") if images else ("link",)):
         target = None
         fragment = ""
         try:
