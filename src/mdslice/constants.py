@@ -11,10 +11,11 @@ QUOTE = re.compile(r"^ {0,3}>[ \t]?(.*)$")
 ITEM = re.compile(r"^( {0,3})([*+-]|\d{1,9}[.)])(?:([ \t]+)(.*)|$)")
 INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
 HTML_BLOCK = re.compile(
-    r"^ {0,3}</?(?:address|article|aside|base|blockquote|body|caption|center|col|colgroup|dd|details|dialog|"
-    r"dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|"
-    r"iframe|legend|li|link|main|menu|nav|ol|p|pre|script|section|style|summary|table|tbody|td|textarea|"
-    r"tfoot|th|thead|title|tr|ul)(?=[\s/>]|$)",
+    # CommonMark 0.31.2 start conditions 1 (raw text elements, opening tag only) and 6 (block elements).
+    r"^ {0,3}(?:<(?:pre|script|style|textarea)(?=[ \t>]|$)|</?(?:address|article|aside|base|basefont|blockquote|body|"
+    r"caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|"
+    r"frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|"
+    r"p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|/>|$))",
     re.I,
 )
 COMPLETE_TAG = re.compile(r"""^ {0,3}</?[A-Za-z][\w-]*(?:\s+[^\s<>]+)*\s*/?>[ \t]*$""")

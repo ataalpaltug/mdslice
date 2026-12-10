@@ -109,3 +109,16 @@ def test_drop_details_inside_quote():
     quote, = from_text("> <details>\n>\n> secret\n>\n> </details>\n> public\n", drop_details=True)
     assert [c.content for c in quote.children] == ["public"]
     assert quote.content == "> public"
+
+
+@pytest.mark.parametrize(
+    "line", ["<!doctype html>", "<search>", "<option value=x>", "<track/>", "<noframes>", "<param>", "<basefont>"]
+)
+def test_commonmark_0_31_2_html_block_starts(line):
+    paragraph, html = from_text("para\n" + line + "\n")
+    assert (paragraph.content, html.type) == ("para", SectionType.HTML)
+
+
+def test_closing_raw_text_tag_does_not_interrupt_paragraph():
+    paragraph, = from_text("para\n</pre>\n")
+    assert paragraph.content == "para\n</pre>"

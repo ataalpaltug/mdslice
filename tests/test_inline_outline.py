@@ -128,3 +128,10 @@ def test_shortcut_reference_before_unclosed_or_invalid_label():
 def test_autolink_inside_link_text_keeps_outer_link():
     links = from_text("[<a@b.co> mail](u) [x [y](v)](w)").links()
     assert [link["url"] for link in links] == ["u", "mailto:a@b.co", "v"]
+
+
+def test_destinations_are_encoded_like_commonmark():
+    doc = from_text("[a](x[1].md) [b](<a b>) [c](%zz%41) <http://h/[x]> www.e.com/[y]")
+    assert [link["url"] for link in doc.links()] == [
+        "x%5B1%5D.md", "a%20b", "%25zz%41", "http://h/%5Bx%5D", "http://www.e.com/%5By%5D"
+    ]

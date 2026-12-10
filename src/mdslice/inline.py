@@ -141,16 +141,21 @@ def _bare_link(text: str, match: re.Match) -> Optional[Tuple[Inline, int]]:
             if resource:
                 value += resource[0].rstrip(".")
         href = value if lower.startswith(("mailto:", "xmpp:")) else "mailto:" + value
-    return Inline("link", value, quote(href, safe=":/?#[]@!$&'()*+,;=%")), match.start() + len(value)
+    return Inline("link", value, _encode(href)), match.start() + len(value)
 
 
 def _label(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
+def _encode(value: str) -> str:
+    """Percent-encode a destination like CommonMark's reference renderer, keeping valid escapes."""
+    return quote(re.sub(r"%(?![0-9A-Fa-f]{2})", "%25", value), safe=";/?:@&=+$,!*'()#%")
+
+
 def _url(raw: str) -> str:
     value = re.sub(_ESCAPED.pattern + "|" + _ENTITY.pattern, lambda m: m[1] if m[1] is not None else _entity(m), raw)
-    return quote(value, safe=":/?#[]@!$&'()*+,;=%")
+    return _encode(value)
 
 
 def reference_definitions(text: str) -> Iterator[Tuple[str, str, int]]:
@@ -455,9 +460,9 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
             raw = _RAW_INLINE.match(text, i)
             email = _ANGLE_EMAIL.match(text, i)
             if email:
-                node, end = Inline("link", email[1], "mailto:" + email[1]), email.end()
+                node, end = Inline("link", email[1], _encode("mailto:" + email[1])), email.end()
             elif auto:
-                node, end = Inline("link", auto[1], auto[1]), auto.end()
+                node, end = Inline("link", auto[1], _encode(auto[1])), auto.end()
             elif raw:
                 node, end = Inline("html", raw[0]), raw.end()
             elif tag:

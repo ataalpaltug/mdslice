@@ -199,7 +199,7 @@ class _DetailsTags(HTMLParser):
             self.touched = True
 
 
-_DECLARATIONS = re.compile(r"^ {0,3}(<\?|<!\[CDATA\[|<![A-Z])")
+_DECLARATIONS = re.compile(r"^ {0,3}(<\?|<!\[CDATA\[|<![A-Za-z])")
 
 
 def _html_end(lines: Sequence[_Line], start: int, details: int) -> Tuple[int, int, bool]:
