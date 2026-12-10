@@ -1,4 +1,4 @@
-from .inline import Inline
+from .inline import Inline, InlineKind
 from .main import check_path, from_text, main, parse_markdown_file
 from .models import (
     CodeSection,
@@ -45,6 +45,7 @@ __all__ = [
     "SourceSpan",
     "TableSection",
     "Inline",
+    "InlineKind",
     "HeadingNode",
     "CodeSection",
     "QuoteSection",

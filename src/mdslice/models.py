@@ -9,7 +9,7 @@ from enum import IntEnum, auto
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Optional, Union
 
-from .inline import Inline, html_headings, html_nodes, parse_inline, visible_text
+from .inline import Inline, InlineKind, html_headings, html_nodes, parse_inline, visible_text
 from .resolver import ResolvedLink, resolve_local_links
 from .source import InlineSource, SourceLine, SourceSpan
 
@@ -242,7 +242,7 @@ class LocatedLink:
     url: str
     span: SourceSpan
     heading: Optional[str]
-    kind: str = "link"
+    kind: InlineKind = InlineKind.LINK
 
 
 @dataclass(frozen=True)
@@ -548,7 +548,7 @@ class MarkdownDocument:
         for entry in self.walk():
             if isinstance(entry.node, ParsedSection):
                 for link, span in entry.node._link_spans(kinds):
-                    yield LocatedLink(link.text, link.url or "", span, heading(span), str(link.kind))
+                    yield LocatedLink(link.text, link.url or "", span, heading(span), link.kind)
 
     def resolve_local_links(self, *, base_dir: Optional[Path] = None, root: Optional[Path] = None,
                             images: bool = True) -> Iterator[ResolvedLink]:

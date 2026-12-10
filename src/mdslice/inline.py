@@ -6,15 +6,34 @@ import re
 import string
 import unicodedata
 from dataclasses import dataclass, field
+from enum import Enum
 from html.entities import html5
 from html.parser import HTMLParser
 from typing import Dict, Iterator, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
 
+class InlineKind(str, Enum):
+    """Inline node kinds. Members compare equal to their string values."""
+
+    TEXT = "text"
+    CODE = "code"
+    EMPHASIS = "emphasis"
+    STRONG = "strong"
+    STRIKETHROUGH = "strikethrough"
+    LINK = "link"
+    IMAGE = "image"
+    HTML = "html"
+    ANCHOR = "anchor"
+    HARDBREAK = "hardbreak"
+
+    def __str__(self) -> str:
+        return self.value
+
+
 @dataclass
 class Inline:
-    kind: str
+    kind: InlineKind
     text: str = ""
     url: Optional[str] = None
     children: List[Inline] = field(default_factory=list)
@@ -23,6 +42,9 @@ class Inline:
     _offsets = (0, 0)
     # Bracket links, unlike autolinks, cannot contain other bracket links.
     _bracket = False
+
+    def __post_init__(self) -> None:
+        self.kind = InlineKind(self.kind)
 
     def walk(self) -> Iterator[Inline]:
         yield self
@@ -46,11 +68,11 @@ class _HTMLNodes(HTMLParser):
             self.heading_parts.clear()
         attributes = dict(attrs)
         if tag == "img" and attributes.get("src"):
-            self.nodes.append(Inline("image", attributes.get("alt") or "", attributes["src"]))
+            self.nodes.append(Inline(InlineKind.IMAGE, attributes.get("alt") or "", attributes["src"]))
         if tag == "a":
             identifier = attributes.get("id") or attributes.get("name")
             if identifier:
-                self.nodes.append(Inline("anchor", identifier))
+                self.nodes.append(Inline(InlineKind.ANCHOR, identifier))
 
     def handle_data(self, data):
         if self.heading_tag:
@@ -141,7 +163,7 @@ def _bare_link(text: str, match: re.Match) -> Optional[Tuple[Inline, int]]:
             if resource:
                 value += resource[0].rstrip(".")
         href = value if lower.startswith(("mailto:", "xmpp:")) else "mailto:" + value
-    return Inline("link", value, _encode(href)), match.start() + len(value)
+    return Inline(InlineKind.LINK, value, _encode(href)), match.start() + len(value)
 
 
 def _label(value: str) -> str:
@@ -327,7 +349,7 @@ def _delimiter(text: str, start: int, end: int) -> _Delimiter:
 
 
 def _literal(token: Union[Inline, _Delimiter]) -> Inline:
-    return token if isinstance(token, Inline) else Inline("text", token.marker * token.size)
+    return token if isinstance(token, Inline) else Inline(InlineKind.TEXT, token.marker * token.size)
 
 
 def _emphasis(tokens: List[Union[Inline, _Delimiter]]) -> List[Inline]:
@@ -356,7 +378,10 @@ def _emphasis(tokens: List[Union[Inline, _Delimiter]]) -> List[Inline]:
                 opener.size -= count
                 token.size -= count
                 del result[pos + int(bool(opener.size)) :]
-                kind = "strikethrough" if token.marker == "~" else "strong" if count == 2 else "emphasis"
+                kind = (
+                    InlineKind.STRIKETHROUGH if token.marker == "~"
+                    else InlineKind.STRONG if count == 2 else InlineKind.EMPHASIS
+                )
                 result.append(Inline(kind, visible_text(children), children=children))
         if isinstance(token, Inline) or token.size:
             result.append(token)
@@ -366,14 +391,14 @@ def _emphasis(tokens: List[Union[Inline, _Delimiter]]) -> List[Inline]:
 def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_links: bool = True,
                  offset: int = 0) -> List[Inline]:
     if depth > 48:
-        return [Inline("text", text)]
+        return [Inline(InlineKind.TEXT, text)]
     nodes: List[Union[Inline, _Delimiter]] = []
     plain: List[str] = []
     closers: Optional[Dict[int, int]] = None
 
     def flush() -> None:
         if plain:
-            nodes.append(Inline("text", "".join(plain)))
+            nodes.append(Inline(InlineKind.TEXT, "".join(plain)))
             plain.clear()
 
     i = 0
@@ -420,7 +445,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
             while end < len(text) and text[end] in " \t":
                 end += 1
             if hard:
-                node = Inline("hardbreak", "\n")
+                node = Inline(InlineKind.HARDBREAK, "\n")
             else:
                 plain.append("\n")
                 i = end
@@ -434,7 +459,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
                 content = text[end : close.start()].replace("\n", " ")
                 if content.startswith(" ") and content.endswith(" ") and content.strip(" "):
                     content = content[1:-1]
-                node = Inline("code", content)
+                node = Inline(InlineKind.CODE, content)
                 end = close.end()
         elif char == "[" or text.startswith("![", i):
             begin = i if char == "[" else i + 1
@@ -452,7 +477,7 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
                         i += 1
                         continue
                     url, end = target
-                    node = Inline("link" if char == "[" else "image", visible_text(children), url, children)
+                    node = Inline(InlineKind.LINK if char == "[" else "image", visible_text(children), url, children)
                     node._bracket = char == "["
         elif char == "<":
             auto = _AUTOLINK.match(text, i)
@@ -460,15 +485,15 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
             raw = _RAW_INLINE.match(text, i)
             email = _ANGLE_EMAIL.match(text, i)
             if email:
-                node, end = Inline("link", email[1], _encode("mailto:" + email[1])), email.end()
+                node, end = Inline(InlineKind.LINK, email[1], _encode("mailto:" + email[1])), email.end()
             elif auto:
-                node, end = Inline("link", auto[1], _encode(auto[1])), auto.end()
+                node, end = Inline(InlineKind.LINK, auto[1], _encode(auto[1])), auto.end()
             elif raw:
-                node, end = Inline("html", raw[0]), raw.end()
+                node, end = Inline(InlineKind.HTML, raw[0]), raw.end()
             elif tag:
                 end = tag.end()
                 found = html_nodes(tag[0])
-                node = found[0] if found else Inline("html", tag[0])
+                node = found[0] if found else Inline(InlineKind.HTML, tag[0])
         elif char in "*_~":
             while end < len(text) and text[end] == char:
                 end += 1

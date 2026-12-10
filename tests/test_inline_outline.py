@@ -146,3 +146,15 @@ def test_headings_in_quotes_and_lists_have_anchors():
     assert [r.status.value for r in doc.resolve_local_links()] == ["ok", "ok", "ok"]
     assert doc.section_source("setup-1") is None
     assert doc.section_source("setup").startswith("# Setup\n\n> ## Setup")
+
+
+def test_inline_kinds_are_typed_and_serialize_as_strings():
+    from mdslice import Inline, InlineKind
+
+    doc = from_text("*a* [b](c) `d`")
+    kinds = [node.kind for node in doc.sections[0].inlines]
+    assert kinds == [InlineKind.EMPHASIS, InlineKind.TEXT, InlineKind.LINK, InlineKind.TEXT, InlineKind.CODE]
+    assert kinds[0] == "emphasis" and str(kinds[0]) == "emphasis"
+    assert '"kind": "link"' in doc.to_json()
+    assert Inline("link").kind is InlineKind.LINK
+    assert next(doc.located_links()).kind is InlineKind.LINK
