@@ -191,6 +191,8 @@ class ListItem:
 @dataclass
 class ListSection(ParsedSection):
     items: List[ListItem] = field(default_factory=list)
+    start: Optional[int] = None
+    """The number of the first item of an ordered list; None for bullet lists."""
 
     @property
     def direct_items(self) -> List[ListItem]:
@@ -207,7 +209,8 @@ class ListSection(ParsedSection):
         return nodes
 
     def to_dict(self) -> dict[str, Any]:
-        return dict(super().to_dict(), items=[dict(text=i.text, ordered=i.ordered, level=i.level) for i in self.items])
+        items = [dict(text=i.text, ordered=i.ordered, level=i.level) for i in self.items]
+        return dict(super().to_dict(), items=items, **({"start": self.start} if self.start is not None else {}))
 
 
 @dataclass

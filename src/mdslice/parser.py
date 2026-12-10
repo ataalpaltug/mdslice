@@ -333,6 +333,7 @@ class _BlockParser:
             start_line=lines[start].number,
             end_line=lines[end - 1].number,
             items=items,
+            start=int(first[2][:-1]) if marker in ".)" else None,
         ), i
 
     def blocks(self, lines: Sequence[_Line]) -> List[ParsedSection]:

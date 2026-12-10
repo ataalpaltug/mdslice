@@ -94,3 +94,9 @@ def test_table_ends_at_indented_code():
     table, code = from_text("a | b\n--|--\n1 | 2\n    code\n")
     assert table.rows == [["1", "2"]]
     assert code.body == "code"
+
+
+def test_ordered_list_start_number():
+    ordered, bullets = from_text("007. a\n8. b\n\n- c\n")
+    assert (ordered.start, bullets.start) == (7, None)
+    assert ordered.to_dict()["start"] == 7 and "start" not in bullets.to_dict()
