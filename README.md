@@ -144,25 +144,27 @@ root = doc.heading_tree()[0]
 print(root.anchor, root.sections, root.children)
 ```
 
-Source ranges include syntax lines such as fences, frontmatter delimiters and Setext underlines. Manually constructed sections can omit positions. Table cells contain Markdown text with escaped pipes decoded. Alignment is `left`, `center`, `right`, or `None` per column. List items appear in source order with zero-based nesting levels. Each quote retains its original Markdown and provides parsed children with absolute source positions.
+Source ranges include syntax lines such as fences, frontmatter delimiters and Setext underlines. Manually constructed sections can omit positions. Table cells contain Markdown text with escaped pipes decoded. Alignment is `left`, `center`, `right`, or `None` per column. List items appear in source order with zero-based nesting levels. `ListSection.start` holds the number of the first item of an ordered list and `None` for bullet lists. Each quote retains its original Markdown and provides parsed children with absolute source positions.
 
-The parser preserves HTML blocks and comments by default. Pass `drop_comments=True` or `drop_details=True` to any parsing entry point to omit comment blocks or complete details blocks. Code examples containing these strings are preserved.
+The parser preserves HTML blocks and comments by default. Markdown inside `<details>` is parsed like any other content, so its headings, links and tasks are found. An HTML block that closes the outermost `<details>` element ends on that line, so Markdown that directly follows `</details>` is parsed too. Pass `drop_comments=True` or `drop_details=True` to any parsing entry point to omit comment blocks, or everything from `<details>` through its matching `</details>`. Tags inside code are ignored, and an unclosed `<details>` element is kept.
+
+Quotes and list items nested deeper than `mdslice.parser.MAX_NESTING` (100) levels keep their remaining content as one paragraph.
 
 ### Navigating headings and inline content
 
-`heading_tree()` returns top-level heading nodes. Each node has its heading, anchor, directly owned sections, and child headings. Raw HTML headings participate in the same outline and duplicate-anchor numbering as Markdown headings. Content preceding the first heading remains accessible through `doc.sections`. Anchors use lowercase heading text, retain Unicode letters, replace spaces with hyphens and disambiguate duplicate anchors with numeric suffixes.
+`heading_tree()` returns top-level heading nodes. Headings inside quotes and list items get anchors and count for duplicate numbering, like on GitHub; `heading_tree(nested=True)` also includes them as nodes. Each node has its heading, anchor, directly owned sections, and child headings. Raw HTML headings participate in the same outline and duplicate-anchor numbering as Markdown headings. Content preceding the first heading remains accessible through `doc.sections`. Anchors use lowercase heading text, retain Unicode letters, replace spaces with hyphens and disambiguate duplicate anchors with numeric suffixes.
 
-`section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. Kinds include `text`, `link`, `image`, `code`, `emphasis`, `strong`, `strikethrough`, `hardbreak`, `anchor`, and `html`. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use definitions elsewhere in the document, including labels, destinations and titles that span lines. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
+`section.inlines` exposes nodes with `kind`, `text`, optional `url`, and `children`. `kind` is an `InlineKind`: `TEXT`, `LINK`, `IMAGE`, `CODE`, `EMPHASIS`, `STRONG`, `STRIKETHROUGH`, `HARDBREAK`, `ANCHOR` or `HTML`. Members compare equal to their lowercase string values and serialize as those strings. Link and image destinations are percent-encoded like the CommonMark reference renderer. Links and images in code spans, code blocks and comments are excluded from the document extractors. Reference links can use definitions elsewhere in the document, including labels, destinations and titles that span lines. HTML image tags contribute image nodes, and explicit HTML anchors carry their identifier in `text`.
 
 ### Extracting the original Markdown for a heading
 
-`doc.heading_by_anchor("input-1")` returns the matching heading node. `doc.section_source("input-1")` returns its original Markdown through the start of the next heading of equal or lesser depth, including intervening whitespace. Both return `None` for an unknown anchor. Exact slicing uses the original parsed document, including any HTML hidden by parse filters. File and text inputs retain line endings and the final newline. For stripped line iterators, mdslice inserts a newline between adjacent items.
+`doc.heading_by_anchor("input-1")` returns the matching heading node, including headings inside quotes and list items. `doc.section_source("input-1")` returns its original Markdown through the start of the next heading of equal or lesser depth, including intervening whitespace. Only outline headings start a section, so anchors of headings inside quotes and list items return `None`. Both return `None` for an unknown anchor. Exact slicing uses the original parsed document, including any HTML hidden by parse filters. File and text inputs retain line endings and the final newline. For stripped line iterators, mdslice inserts a newline between adjacent items.
 
 ### Traversing and locating content
 
 `doc.walk()` yields entries with `node` and `parent` in source order, visiting each container before its contents. Nodes can be sections or list items. Use `walk(recursive=False)` for top-level entries. `of_type(kind)` keeps its top-level behavior, and `of_type(kind, recursive=True)` includes nested sections. A list exposes flattened `items` and immediate `direct_items`. Each item exposes its `blocks` in document order.
 
-`located_links()`, `located_tasks()`, and `located_items()` yield parsed occurrences with a source span and owning outline anchor (`None` before the first heading). Lines and columns are one-based; the end column is exclusive. Columns count Unicode characters, so a tab occupies one source column. Link spans cover the link syntax, task spans cover the three-character checkbox, and item spans extend from the list marker through the item's last content line.
+`located_links()`, `located_images()`, `located_tasks()`, and `located_items()` yield parsed occurrences with a source span and owning outline anchor (`None` before the first heading). Lines and columns are one-based; the end column is exclusive. Columns count Unicode characters, so a tab occupies one source column. Link and image spans cover their syntax (`LocatedLink.kind` tells them apart), task spans cover the three-character checkbox, and item spans extend from the list marker through the item's last content line.
 
 ```python
 from mdslice import from_text
@@ -184,7 +186,7 @@ for result in doc.resolve_local_links(root=Path(".")):
         print(result.link.span.start_line, result.link.url, result.status.value)
 ```
 
-Resolution runs only when requested. Relative paths use the source file's directory or an explicit `base_dir`. Leading-slash paths use the supplied `root`. Same-document fragments also work on in-memory text. Markdown fragments match generated heading anchors or explicit HTML anchors. Results distinguish missing files and anchors, missing base or root directories, invalid targets, unreadable documents, and unchecked fragments on other file types. External URLs are skipped.
+Resolution runs only when requested. Markdown image paths are checked along with links, in source order; pass `images=False` to check links only. HTML `<img>` tags are not checked. Relative paths use the source file's directory or an explicit `base_dir`. Leading-slash paths use the supplied `root`. Same-document fragments also work on in-memory text. Markdown fragments match generated heading anchors or explicit HTML anchors. Results distinguish missing files and anchors, missing base or root directories, invalid targets, unreadable documents, and unchecked fragments on other file types. External URLs are skipped.
 
 ### Reading code blocks
 
@@ -240,6 +242,14 @@ Represents a single element in the Markdown document.
 - `content`: The raw text content of the section.
 - `depth`: The header level (1-6) for headers, 0 otherwise.
 - `meta`: Dictionary containing metadata (e.g., `lang` for code blocks).
+- `start_line`, `end_line`: The 1-based, inclusive source range, or `None` for manually constructed sections.
+- `inlines`: Parsed inline nodes (`Inline`, with an `InlineKind`).
+
+Parsed blocks use typed subclasses of `ParsedSection`:
+- `CodeSection`: `body`, `info`, `language`.
+- `TableSection`: `headers`, `rows`, `align`.
+- `ListSection`: `items` (flattened `ListItem`s with `level`, `ordered`, `text`, `blocks`), `direct_items`, `start`.
+- `QuoteSection`: `children`, and `kind` for GitHub alerts (`NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`).
 
 ### `SectionType`
 An enum representing the type of section:
