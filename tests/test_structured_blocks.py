@@ -70,3 +70,27 @@ def test_walk_preserves_parentage_and_source_order_inside_quote():
     assert [x["checked"] for x in doc.tasks()] == [False, True]
     assert [x["url"] for x in doc.links()] == ["a", "b", "c"]
     assert [p.content for p in [para, child_para, after]][-1] == "after [c](c)"
+
+
+def test_gfm_table_interrupts_paragraph():
+    paragraph, table = from_text("Intro:\nmore\n| a | b |\n|---|---|\n| 1 | 2 |\n")
+    assert (paragraph.content, paragraph.end_line) == ("Intro:\nmore", 2)
+    assert isinstance(table, TableSection)
+    assert (table.headers, table.rows, table.start_line) == (["a", "b"], [["1", "2"]], 3)
+
+
+def test_table_ends_at_any_list_item():
+    table, listing = from_text("a | b\n--|--\n1 | 2\n-\n")
+    assert table.rows == [["1", "2"]]
+    assert isinstance(listing, ListSection)
+
+
+def test_pipe_text_without_delimiter_row_stays_paragraph():
+    paragraph, = from_text("Intro\na | b\nmore")
+    assert paragraph.content == "Intro\na | b\nmore"
+
+
+def test_table_ends_at_indented_code():
+    table, code = from_text("a | b\n--|--\n1 | 2\n    code\n")
+    assert table.rows == [["1", "2"]]
+    assert code.body == "code"

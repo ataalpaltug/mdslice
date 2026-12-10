@@ -407,7 +407,7 @@ class _BlockParser:
                     align.append("center" if left and right else "left" if left else "right" if right else None)
                 i += 1
                 rows = []
-                while i < len(lines) and not _interrupt(lines[i].text):
+                while i < len(lines) and not _starts_block(lines[i].text) and not syntax.INDENTED.match(lines[i].text):
                     cells = _cell_sources(lines[i])[:len(headers)]
                     fragments.extend([cell] for cell in cells)
                     rows.append([cell.text for cell in cells] + [""] * (len(headers) - len(cells)))
@@ -422,7 +422,12 @@ class _BlockParser:
                     align=align,
                 )
             else:
-                while i < len(lines) and not syntax.SETEXT.match(lines[i].text) and not _interrupt(lines[i].text):
+                while (
+                    i < len(lines)
+                    and not syntax.SETEXT.match(lines[i].text)
+                    and not _interrupt(lines[i].text)
+                    and not _table_header(lines, i)
+                ):
                     i += 1
                 underline = syntax.SETEXT.match(lines[i].text) if i < len(lines) else None
                 fragments = [list(lines[start:i])]
