@@ -1,6 +1,6 @@
 [project]
 name = "mdslice"
-version = "0.6.0"
+version = "1.0.0"
 description = "Package to slicing, parsing, and manipulating Markdown Files"
 readme = "README.md"
 authors = [
@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.8"
 keywords = ["markdown", "parser", "parsing", "slice", "document", "frontmatter"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",

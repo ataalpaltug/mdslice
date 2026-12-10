@@ -23,7 +23,7 @@ from .source import SourceSpan
 
 from_lines = parse_lines
 
-__version__ = "0.6.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "parse_markdown_file",
