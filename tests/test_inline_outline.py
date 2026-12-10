@@ -114,3 +114,17 @@ def test_commonmark_inline_html_626_to_629():
         assert [(n.kind, n.text) for n in nodes] == [
             ("text", "foo "), ("html", html), ("text", " "), ("link", "after")
         ]
+
+
+def test_shortcut_reference_before_unclosed_or_invalid_label():
+    refs = "\n\n[r]: /ref\n[a]: /a"
+    assert from_text("[r][" + refs).links() == [{"text": "r", "url": "/ref"}]
+    assert from_text("[r][x [y]" + refs).links() == [{"text": "r", "url": "/ref"}]
+    assert from_text("[r][missing]" + refs).links() == []
+    assert from_text("[r][]" + refs).links() == [{"text": "r", "url": "/ref"}]
+    assert from_text("[a [b] c]" + refs).links() == []
+
+
+def test_autolink_inside_link_text_keeps_outer_link():
+    links = from_text("[<a@b.co> mail](u) [x [y](v)](w)").links()
+    assert [link["url"] for link in links] == ["u", "mailto:a@b.co", "v"]

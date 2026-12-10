@@ -21,6 +21,8 @@ class Inline:
 
     # Token offsets are parser bookkeeping, excluded from public dataclass serialization.
     _offsets = (0, 0)
+    # Bracket links, unlike autolinks, cannot contain other bracket links.
+    _bracket = False
 
     def walk(self) -> Iterator[Inline]:
         yield self
@@ -204,20 +206,25 @@ def _balanced(text: str, start: int, opening: str, closing: str) -> int:
     return -1
 
 
+_LABEL = re.compile(r"\[((?:\\.|[^\[\]\\]){0,999})\]", re.DOTALL)
+
+
 def _target(text: str, pos: int, label: str, refs: Mapping[str, str]) -> Optional[Tuple[str, int]]:
     if text.startswith("(", pos):
         end = _balanced(text, pos, "(", ")")
         match = _DESTINATION.fullmatch(text[pos + 1 : end]) if end >= 0 else None
         if match:
             return _url(match[1] or match[2] or ""), end + 1
-    if text.startswith("[", pos):
-        end = _balanced(text, pos, "[", "]")
-        if end < 0:
-            return None
-        label = text[pos + 1 : end] or label
-        pos = end + 1
+    following = _LABEL.match(text, pos)
+    if following and following[1]:
+        # A full reference uses only its own label, without falling back to the shortcut form.
+        url = refs.get(_label(following[1]))
+        return (url, following.end()) if url is not None else None
+    if not _LABEL.fullmatch("[" + label + "]"):
+        return None
+    # A collapsed reference consumes "[]"; anything else after a shortcut reference stays text.
     url = refs.get(_label(label))
-    return (url, pos) if url is not None else None
+    return (url, following.end() if following else pos) if url is not None else None
 
 
 def visible_text(nodes: List[Inline]) -> str:
@@ -365,13 +372,14 @@ def parse_inline(text: str, refs: Mapping[str, str], depth: int = 0, *, bare_lin
                 target = _target(text, close + 1, label, refs)
                 if target:
                     children = parse_inline(label, refs, depth + 1, bare_links=False, offset=offset + begin + 1)
-                    nested_link = any(child.kind == "link" for n in children for child in n.walk())
+                    nested_link = any(child.kind == "link" and child._bracket for n in children for child in n.walk())
                     if char == "[" and nested_link:
                         plain.append(char)
                         i += 1
                         continue
                     url, end = target
                     node = Inline("link" if char == "[" else "image", visible_text(children), url, children)
+                    node._bracket = char == "["
         elif char == "<":
             auto = _AUTOLINK.match(text, i)
             tag = _TAG.match(text, i)
