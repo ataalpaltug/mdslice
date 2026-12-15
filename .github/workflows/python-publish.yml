@@ -1,32 +1,88 @@
-# This workflow uploads a Python Package to PyPI when a release is created by using uv
-
-name: Upload Python Package
+name: Publish mdslice
 
 on:
   push:
     tags:
-      - v*
+      - "v*"
 
 jobs:
-  run:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
+    permissions:
+      contents: read
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Check release tag and extract changelog entry
+        run: |
+          uv run --no-project python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} does not match package version v{version}")
+
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          entries = []
+          for section in re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]:
+              heading, _, body = section.partition("\n")
+              if heading.partition(" ")[0] == f"[{version}]":
+                  entries.append(body.strip())
+          if len(entries) != 1 or not entries[0]:
+              raise SystemExit(f"Expected one non-empty changelog entry for {version}")
+          Path("release-notes.md").write_text(entries[0] + "\n", encoding="utf-8")
+          PY
+      - name: Build
+        run: uv build --no-sources
+      - name: Smoke test (wheel)
+        run: uv run --isolated --no-project --with dist/*.whl python -I tests/smoke_test.py
+      - name: Smoke test (source distribution)
+        run: uv run --isolated --no-project --with dist/*.tar.gz python -I tests/smoke_test.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            release-notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
     permissions:
       id-token: write
-      contents: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-      - name: Install Python 3.13
-        run: uv python install 3.13
-      - name: Build
-        run: uv build
-      - name: Smoke test (wheel)
-        run: uv run --isolated --no-project --with dist/*.whl tests/smoke_test.py
-      - name: Smoke test (source distribution)
-        run: uv run --isolated --no-project --with dist/*.tar.gz tests/smoke_test.py
-      - name: Publish
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Publish tested distributions to PyPI
         run: uv publish
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "mdslice $GITHUB_REF_NAME" --notes-file release-notes.md
