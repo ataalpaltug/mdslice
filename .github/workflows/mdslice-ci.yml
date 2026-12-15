@@ -3,14 +3,14 @@ name: mdslice-ci
 on:
   push:
     paths:
-      - "mdslice/**"
-      - "tests/mdslice/**"
+      - "src/mdslice/**"
+      - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/mdslice-ci.yml"
   pull_request:
     paths:
-      - "mdslice/**"
-      - "tests/mdslice/**"
+      - "src/mdslice/**"
+      - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/mdslice-ci.yml"
 
@@ -22,10 +22,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup uv
-        uses: astral-sh/uv@v5
+        uses: astral-sh/setup-uv@v7
 
       - name: Setup Python
         run: uv python install 3.8
 
       - name: Run tests
-        run: uv run --group test python -m pytest tests/mdslice
+        run: uv run --group test python -m pytest tests
